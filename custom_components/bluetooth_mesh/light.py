@@ -862,7 +862,10 @@ class MeshGroupLight(LightEntity):
         drives_brightness = (
             ATTR_BRIGHTNESS in kwargs and self._attr_color_mode is not ColorMode.ONOFF
         )
-        await self._switch_on(drives_brightness, kwargs)
+        if not await self._switch_on(drives_brightness, kwargs):
+            # No Set left, so no lamp moved: sent one by one, the temperature
+            # would bring back the sequential round trip #33 removed.
+            return
         if ATTR_COLOR_TEMP_KELVIN in kwargs and self._attr_color_mode is ColorMode.COLOR_TEMP:
             # The group Set has just shown every member on, so a member sends
             # no OnOff of its own here, only the temperature.
@@ -871,7 +874,8 @@ class MeshGroupLight(LightEntity):
                     **{ATTR_COLOR_TEMP_KELVIN: kwargs[ATTR_COLOR_TEMP_KELVIN]}
                 )
 
-    async def _switch_on(self, drives_brightness: bool, kwargs: dict) -> None:
+    async def _switch_on(self, drives_brightness: bool, kwargs: dict) -> bool:
+        """Send the group Set(s); return whether one left, so the members are on."""
         snapshots = self._push_to_members(
             True, kwargs[ATTR_BRIGHTNESS] if drives_brightness else None
         )
@@ -880,14 +884,15 @@ class MeshGroupLight(LightEntity):
         if not drives_brightness:
             if not await self._coordinator.async_set_group_onoff(address, True):
                 self._roll_back(snapshots)
-            return
+                return False
+            return True
 
         switched_on = False
         if any(m.color_mode is ColorMode.ONOFF for m in self._members):
             switched_on = await self._coordinator.async_set_group_onoff(address, True)
             if not switched_on:
                 self._roll_back(snapshots)
-                return
+                return False
         if not await self._coordinator.async_set_group_lightness(
             address, MeshLight._brightness_to_level(kwargs[ATTR_BRIGHTNESS])
         ):
@@ -895,6 +900,8 @@ class MeshGroupLight(LightEntity):
             self._roll_back(snapshots)
             if switched_on:
                 self._push_to_members(True, None)
+            return switched_on
+        return True
 
     async def async_turn_off(self, **kwargs) -> None:
         snapshots = self._push_to_members(False, None)

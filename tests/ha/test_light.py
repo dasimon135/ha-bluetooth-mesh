@@ -1724,6 +1724,28 @@ async def test_a_group_temperature_reaches_each_member_mirrored_where_marked(
     assert [m.color_temp_kelvin for m in members] == [4000, 4000]
 
 
+@pytest.mark.parametrize(
+    "command",
+    [{"color_temp_kelvin": 3000}, {"color_temp_kelvin": 3000, "brightness": 128}],
+)
+async def test_a_group_set_that_never_left_sends_no_member_a_temperature(
+    hass, command
+) -> None:
+    """No lamp moved, so none is sent a temperature either.
+
+    Each member, rolled back to off, would send its own OnOff and then its
+    temperature, one lamp after the other: the sequential round trip #33 removed.
+    """
+    added, coordinator = await _setup(hass, _ctl_group_network())
+    group, _ = _group_and_members(added)
+    coordinator.group_link = False
+
+    await group.async_turn_on(**command)
+
+    assert len(coordinator.calls) == 1
+    assert coordinator.calls[0][0] in ("set_group_onoff", "set_group_lightness")
+
+
 async def test_a_group_offers_only_the_range_every_member_reaches(hass) -> None:
     added, _ = await _setup(hass, _ctl_group_network())
     group, (first, second) = _group_and_members(added)
