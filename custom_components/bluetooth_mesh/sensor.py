@@ -45,6 +45,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from . import BluetoothMeshConfigEntry
 from .const import DOMAIN
 from .coordinator import MeshCoordinator
+from .mesh_transport import connect_paths
 
 
 async def async_setup_entry(
@@ -83,6 +84,9 @@ class MeshProxySensor(SensorEntity):
         # The address last written to the registry, so an unchanged one is not
         # rewritten on every reconnect: the registry is stored on disk.
         self._synced: str | None = None
+        # The proxies that heard the proxy node as its link came up, and that
+        # node's address: (address, {proxy name: dBm}).
+        self._heard_by: tuple[str, dict[str, int | None]] | None = None
 
     # -------------------------------------------------------------- lifecycle
 
@@ -92,11 +96,13 @@ class MeshProxySensor(SensorEntity):
             self._coordinator.async_add_listener(self._handle_update)
         )
         self._sync_connection()
+        self._note_heard_by()
 
     @callback
     def _handle_update(self) -> None:
         """The link changed state, and possibly address: record both."""
         self._sync_connection()
+        self._note_heard_by()
         self.async_write_ha_state()
 
     def _sync_connection(self) -> None:
@@ -133,6 +139,22 @@ class MeshProxySensor(SensorEntity):
         )
         self._synced = address
 
+    def _note_heard_by(self) -> None:
+        """Note which Bluetooth proxies hear the proxy node, while they still do.
+
+        A node with a single proxy slot stops advertising once it is connected,
+        and Home Assistant forgets its adverts a few minutes later: a read after
+        that finds nobody. So the list is taken as the link comes up, and a
+        later notification that finds nothing (a node joining the held links)
+        leaves it standing.
+        """
+        address = self._coordinator.proxy_address
+        if address is None:
+            return
+        paths = connect_paths(self.hass, address)
+        if paths:
+            self._heard_by = (address, {path.name: path.rssi for path in paths})
+
     # ------------------------------------------------------------- properties
 
     @property
@@ -144,6 +166,22 @@ class MeshProxySensor(SensorEntity):
         is held by a link that is doing nothing, and saying so is the point.
         """
         return self._coordinator.available
+
+    @property
+    def extra_state_attributes(self) -> dict[str, dict[str, int | None]] | None:
+        """``heard_by``: the proxies that heard the proxy node as the link came
+        up, strongest first, in dBm.
+
+        Home Assistant picks which of them carries the link and does not say
+        which; this is the list it picked from. With one proxy in range, which
+        is the common case, that one is it.
+        """
+        if self._heard_by is None:
+            return None
+        address, heard_by = self._heard_by
+        if address != self._coordinator.proxy_address:
+            return None  # taken for an earlier link, through another node
+        return {"heard_by": heard_by}
 
     @property
     def native_value(self) -> str | None:
