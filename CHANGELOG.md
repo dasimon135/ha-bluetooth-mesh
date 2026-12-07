@@ -6,6 +6,54 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-07
+
+Two additions, both contributed by
+[@beninhos](https://github.com/beninhos). Nothing changes for a group whose
+lamps have no colour temperature, or for an install with a single proxy.
+
+### Added
+
+- **A group whose lamps all have colour temperature can be set warmer or
+  cooler in one go**
+  ([#54](https://github.com/dasimon135/ha-bluetooth-mesh/pull/54)). A group
+  from the vendor app used to offer only on/off and brightness, even when
+  every lamp in it is tunable white. It now offers colour temperature when
+  **every** member has it. A group that also holds a lamp without it stays on
+  brightness, so it never shows a temperature one of its lamps did not get.
+
+  On/off and brightness still go out as one group Set, as since 0.9.0. The
+  temperature cannot: a lamp marked as inverted needs the mirrored value, so
+  it goes to each member in turn, and in a large group the last lamp changes a
+  moment after the first. The group shows the average temperature of its lit
+  members, and offers only the range every member can reach. If the group Set
+  does not leave, no temperature is sent either.
+
+- **The proxy sensor lists the ESPHome proxies that hear the proxy node**
+  ([#55](https://github.com/dasimon135/ha-bluetooth-mesh/pull/55)), in a
+  `heard_by` attribute, strongest first, in dBm. With more than one proxy in
+  range, that is the first thing to check when the link is slow or keeps
+  dropping. Home Assistant picks which of them carries the link and does not
+  say which; with one proxy in range, that one is it. The list is taken as the
+  link comes up, because a Häfele node goes silent once connected and Home
+  Assistant forgets it a few minutes later.
+
+### Changed
+
+- **The README installs from the default HACS store.** Bluetooth Mesh is in
+  it, so there is no custom repository to add any more.
+
+### Hardware validation
+
+The colour-temperature path was run by @beninhos on two Häfele Loox
+tunable-white strips in one group (Home Assistant 2026.11.3, ESPHome proxy
+2026.8.2), in an earlier version of the change; the release candidate is
+being checked there before the stable release. It cannot be checked on the
+maintainer's install, whose lamps have no colour temperature: there, only
+groups without it are checked to behave as before. The `heard_by` attribute
+ran on @beninhos' install on 2026-12-06 and still listed the proxy eleven
+minutes into the link.
+
 ## [0.11.0] — 2026-10-13
 
 One new option, for a mesh whose nodes cannot hear each other, contributed by
