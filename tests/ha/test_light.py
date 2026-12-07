@@ -1624,3 +1624,145 @@ async def test_a_mixed_group_whose_dimming_did_not_leave_stays_lit(hass) -> None
 
     assert all(m.is_on is True for m in members)
     assert dimmer.brightness == 40
+
+
+# A group of colour-temperature lamps offers colour temperature too. There is
+# no group Set for it: each member is sent its own, so that a lamp marked as
+# inverted still gets the mirrored value it needs.
+
+
+def _ctl_group_network(*, second_has_ctl: bool = True) -> Network:
+    """Two lamps on separate nodes, subscribed to one group; both CTL unless told."""
+
+    def lamp(unicast: int, model_ids: tuple[int, ...]) -> Node:
+        return Node(
+            uuid=f"aaaabbbb-cccc-dddd-eeee-ffff0000{unicast:04x}",
+            unicast=unicast,
+            device_key=b"\x00" * 16,
+            cid=0x07E9,
+            name=f"Lamp {unicast:04x}",
+            elements=(
+                Element(
+                    index=0,
+                    unicast=unicast,
+                    name="",
+                    models=tuple(
+                        Model(
+                            model_id=model_id,
+                            bound_appkey_indexes=(0,),
+                            subscribe=(GROUP_ADDR,),
+                        )
+                        for model_id in model_ids
+                    ),
+                ),
+            ),
+        )
+
+    second = (0x1000, 0x1300, 0x1303) if second_has_ctl else (0x1000, 0x1300)
+    return replace(
+        _fixture_network(),
+        nodes=(lamp(0x0010, (0x1000, 0x1300, 0x1303)), lamp(0x0020, second)),
+        groups=(Group(id="g1", name="Kitchen", kind="group", address=GROUP_ADDR),),
+    )
+
+
+async def test_a_group_of_colour_temperature_lamps_offers_colour_temperature(
+    hass,
+) -> None:
+    added, _ = await _setup(hass, _ctl_group_network())
+    group, _ = _group_and_members(added)
+
+    assert group.supported_color_modes == {ColorMode.COLOR_TEMP}
+
+
+async def test_a_group_with_one_lamp_without_temperature_offers_brightness(
+    hass,
+) -> None:
+    """A temperature the group shows would be one that lamp never took."""
+    added, _ = await _setup(hass, _ctl_group_network(second_has_ctl=False))
+    group, _ = _group_and_members(added)
+
+    assert group.supported_color_modes == {ColorMode.BRIGHTNESS}
+
+
+async def test_a_colour_temperature_group_still_dims_with_one_group_set(
+    hass,
+) -> None:
+    added, coordinator = await _setup(hass, _ctl_group_network())
+    group, _ = _group_and_members(added)
+
+    await group.async_turn_on(brightness=128)
+
+    assert coordinator.calls == [
+        ("set_group_lightness", GROUP_ADDR, pytest.approx(128 / 255, abs=1e-6))
+    ]
+
+
+async def test_a_group_temperature_reaches_each_member_mirrored_where_marked(
+    hass,
+) -> None:
+    coordinator = FakeCoordinator(_ctl_group_network())
+    added: list = []
+    await async_setup_entry(
+        hass,
+        _entry(coordinator, {CONF_INVERTED_CTL: [0x0020]}),
+        lambda ents: added.extend(ents),
+    )
+    for light in added:
+        light.async_write_ha_state = lambda: None  # type: ignore[method-assign]
+    group, members = _group_and_members(added)
+
+    await group.async_turn_on(color_temp_kelvin=4000)
+
+    # One group OnOff lights them together; no member sends an OnOff of its own.
+    assert [(call[0], call[1], call[-1]) for call in coordinator.calls] == [
+        ("set_group_onoff", GROUP_ADDR, True),
+        ("set_ctl", 0x0010, 4000),
+        ("set_ctl", 0x0020, 5200),
+    ]
+    assert group.color_temp_kelvin == 4000
+    assert [m.color_temp_kelvin for m in members] == [4000, 4000]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [{"color_temp_kelvin": 3000}, {"color_temp_kelvin": 3000, "brightness": 128}],
+)
+async def test_a_group_set_that_never_left_sends_no_member_a_temperature(
+    hass, command
+) -> None:
+    """No lamp moved, so none is sent a temperature either.
+
+    Each member, rolled back to off, would send its own OnOff and then its
+    temperature, one lamp after the other: the sequential round trip #33 removed.
+    """
+    added, coordinator = await _setup(hass, _ctl_group_network())
+    group, _ = _group_and_members(added)
+    coordinator.group_link = False
+
+    await group.async_turn_on(**command)
+
+    assert len(coordinator.calls) == 1
+    assert coordinator.calls[0][0] in ("set_group_onoff", "set_group_lightness")
+
+
+async def test_a_group_offers_only_the_range_every_member_reaches(hass) -> None:
+    added, _ = await _setup(hass, _ctl_group_network())
+    group, (first, second) = _group_and_members(added)
+    first._attr_min_color_temp_kelvin, first._attr_max_color_temp_kelvin = 2200, 6500
+    second._attr_min_color_temp_kelvin, second._attr_max_color_temp_kelvin = 2700, 5000
+
+    assert (group.min_color_temp_kelvin, group.max_color_temp_kelvin) == (2700, 5000)
+
+
+async def test_a_group_shows_the_average_temperature_of_its_lit_members(
+    hass,
+) -> None:
+    added, _ = await _setup(hass, _ctl_group_network())
+    group, (first, second) = _group_and_members(added)
+    first._is_on, first._color_temp_kelvin = True, 3000
+    second._is_on, second._color_temp_kelvin = True, 4000
+    assert group.color_temp_kelvin == 3500
+
+    second._is_on = False
+    assert group.color_temp_kelvin == 3000

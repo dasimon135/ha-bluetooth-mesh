@@ -762,10 +762,13 @@ class MeshGroupLight(LightEntity):
         )
         self._attr_name = group.name or f"Group {group.address:04x}"
 
-        # Brightness only if at least one member can dim — CTL/colour groups
-        # are not modelled yet (see ha-bluetooth-mesh#33): a group send only
-        # covers Generic OnOff and Light Lightness so far.
-        if any(m.color_mode in (ColorMode.BRIGHTNESS, ColorMode.COLOR_TEMP) for m in members):
+        # Brightness if at least one member can dim: a group send covers Generic
+        # OnOff and Light Lightness (ha-bluetooth-mesh#33). Colour temperature
+        # only when EVERY member has it, because it is sent to each member in
+        # turn (see async_turn_on), not as one group Set.
+        if all(m.color_mode is ColorMode.COLOR_TEMP for m in members):
+            mode = ColorMode.COLOR_TEMP
+        elif any(m.color_mode in (ColorMode.BRIGHTNESS, ColorMode.COLOR_TEMP) for m in members):
             mode = ColorMode.BRIGHTNESS
         else:
             mode = ColorMode.ONOFF
@@ -803,6 +806,26 @@ class MeshGroupLight(LightEntity):
             return None
         return round(sum(lit) / len(lit))
 
+    @property
+    def color_temp_kelvin(self) -> int | None:
+        lit = [
+            m.color_temp_kelvin
+            for m in self._members
+            if m.is_on and m.color_temp_kelvin is not None
+        ]
+        if not lit:
+            return None
+        return round(sum(lit) / len(lit))
+
+    @property
+    def min_color_temp_kelvin(self) -> int:
+        """The range every member can reach: members read their own from the lamp."""
+        return max(m.min_color_temp_kelvin for m in self._members)
+
+    @property
+    def max_color_temp_kelvin(self) -> int:
+        return min(m.max_color_temp_kelvin for m in self._members)
+
     def _push_to_members(self, on: bool, brightness: int | None) -> list:
         """Show the command on every member at once; return what they showed.
 
@@ -830,10 +853,29 @@ class MeshGroupLight(LightEntity):
         OnOff Set, and it goes FIRST. The other way round, a dimmer already lit
         by the lightness would apply OnOff's own rule on top of it and jump to
         its default lightness, undoing the brightness just asked for.
+
+        A colour temperature is sent afterwards, to each member as if it had
+        been asked directly. No group Set can carry it: a member marked as
+        inverted needs the mirrored value, around its own range, so one
+        temperature on the wire is not the same for every lamp.
         """
         drives_brightness = (
-            ATTR_BRIGHTNESS in kwargs and self._attr_color_mode is ColorMode.BRIGHTNESS
+            ATTR_BRIGHTNESS in kwargs and self._attr_color_mode is not ColorMode.ONOFF
         )
+        if not await self._switch_on(drives_brightness, kwargs):
+            # No Set left, so no lamp moved: sent one by one, the temperature
+            # would bring back the sequential round trip #33 removed.
+            return
+        if ATTR_COLOR_TEMP_KELVIN in kwargs and self._attr_color_mode is ColorMode.COLOR_TEMP:
+            # The group Set has just shown every member on, so a member sends
+            # no OnOff of its own here, only the temperature.
+            for member in self._members:
+                await member.async_turn_on(
+                    **{ATTR_COLOR_TEMP_KELVIN: kwargs[ATTR_COLOR_TEMP_KELVIN]}
+                )
+
+    async def _switch_on(self, drives_brightness: bool, kwargs: dict) -> bool:
+        """Send the group Set(s); return whether one left, so the members are on."""
         snapshots = self._push_to_members(
             True, kwargs[ATTR_BRIGHTNESS] if drives_brightness else None
         )
@@ -842,14 +884,15 @@ class MeshGroupLight(LightEntity):
         if not drives_brightness:
             if not await self._coordinator.async_set_group_onoff(address, True):
                 self._roll_back(snapshots)
-            return
+                return False
+            return True
 
         switched_on = False
         if any(m.color_mode is ColorMode.ONOFF for m in self._members):
             switched_on = await self._coordinator.async_set_group_onoff(address, True)
             if not switched_on:
                 self._roll_back(snapshots)
-                return
+                return False
         if not await self._coordinator.async_set_group_lightness(
             address, MeshLight._brightness_to_level(kwargs[ATTR_BRIGHTNESS])
         ):
@@ -857,6 +900,8 @@ class MeshGroupLight(LightEntity):
             self._roll_back(snapshots)
             if switched_on:
                 self._push_to_members(True, None)
+            return switched_on
+        return True
 
     async def async_turn_off(self, **kwargs) -> None:
         snapshots = self._push_to_members(False, None)
