@@ -33,6 +33,7 @@ pytest.importorskip("pytest_homeassistant_custom_component")
 from custom_components.bluetooth_mesh import sensor as sensor_module
 from custom_components.bluetooth_mesh.btmesh.network_model import Network
 from custom_components.bluetooth_mesh.const import DOMAIN
+from custom_components.bluetooth_mesh.mesh_transport import ProxyPath
 from custom_components.bluetooth_mesh.sensor import MeshProxySensor, async_setup_entry
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "sample.connect.json"
@@ -84,6 +85,13 @@ class FakeRegistry:
         if "new_connections" in kwargs:
             self._device.connections = kwargs["new_connections"]
         return self._device
+
+
+@pytest.fixture(autouse=True)
+def no_bluetooth(monkeypatch):
+    """`connect_paths` reads Home Assistant's Bluetooth manager: nobody hears
+    the node unless a test says otherwise."""
+    monkeypatch.setattr(sensor_module, "connect_paths", lambda hass, address: [])
 
 
 @pytest.fixture
@@ -158,6 +166,79 @@ def test_the_device_is_keyed_on_the_network_not_on_a_node():
     assert info["identifiers"] == {
         (DOMAIN, f"{coordinator.network.identifier}_proxy")
     }
+
+
+# ------------------------------------------------------------ `heard_by`
+
+
+def _paths(*heard):
+    return [
+        ProxyPath(source=name, name=name, rssi=rssi, free_slots=None)
+        for name, rssi in heard
+    ]
+
+
+async def test_heard_by_lists_the_proxies_that_heard_the_node(monkeypatch, registry):
+    """Home Assistant picks the proxy that carries the link and does not say
+    which, so the attribute shows every candidate with its signal, strongest
+    first, as `connect_paths` returns them."""
+    asked: list[str] = []
+
+    def paths(hass, address):
+        asked.append(address)
+        return _paths(("kitchen", -61), ("garage", -80))
+
+    monkeypatch.setattr(sensor_module, "connect_paths", paths)
+    entity = _sensor(FakeCoordinator(_network(), proxy_address=ADDRESS))
+
+    await entity.async_added_to_hass()
+
+    assert asked == [ADDRESS]
+    heard_by = entity.extra_state_attributes["heard_by"]
+    assert list(heard_by.items()) == [("kitchen", -61), ("garage", -80)]
+
+
+async def test_heard_by_outlives_the_node_falling_silent(monkeypatch, registry):
+    """A node with one proxy slot stops advertising once it is connected, and
+    Home Assistant forgets its adverts minutes later. A notification after that
+    (a node joining the held links) finds nobody hearing it; read then, the
+    list would empty while the link is fine."""
+    heard = _paths(("kitchen", -61))
+    monkeypatch.setattr(sensor_module, "connect_paths", lambda hass, address: heard)
+    coordinator = FakeCoordinator(_network(), proxy_address=ADDRESS)
+    entity = _sensor(coordinator)
+    await entity.async_added_to_hass()
+
+    heard = []
+    coordinator.fire()
+
+    assert entity.extra_state_attributes == {"heard_by": {"kitchen": -61}}
+
+
+async def test_heard_by_of_an_earlier_link_is_not_shown_for_another_node(
+    monkeypatch, registry
+):
+    monkeypatch.setattr(
+        sensor_module,
+        "connect_paths",
+        lambda hass, address: _paths(("kitchen", -61)) if address == ADDRESS else [],
+    )
+    coordinator = FakeCoordinator(_network(), proxy_address=ADDRESS)
+    entity = _sensor(coordinator)
+    await entity.async_added_to_hass()
+
+    coordinator.proxy_address = OTHER_ADDRESS
+    coordinator.fire()
+
+    assert entity.extra_state_attributes is None
+
+
+async def test_no_heard_by_before_the_first_connect(registry):
+    entity = _sensor(FakeCoordinator(_network(), proxy_address=None))
+
+    await entity.async_added_to_hass()
+
+    assert entity.extra_state_attributes is None
 
 
 # ------------------------------------------------- the registry `connections`
