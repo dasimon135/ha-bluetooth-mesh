@@ -49,10 +49,11 @@ The colour-temperature path was run by @beninhos on two Häfele Loox
 tunable-white strips in one group (Home Assistant 2026.11.3, ESPHome proxy
 2026.8.2), in an earlier version of the change; the release candidate is
 being checked there before the stable release. It cannot be checked on the
-maintainer's install, whose lamps have no colour temperature: there, only
-groups without it are checked to behave as before. The `heard_by` attribute
-ran on @beninhos' install on 2026-12-06 and still listed the proxy eleven
-minutes into the link.
+maintainer's install, which has a single tunable-white lamp and no group. The
+`heard_by` attribute ran on @beninhos' install on 2026-12-06 and still listed
+the proxy eleven minutes into the link; on the maintainer's install, the
+release candidate listed both proxies in range, with their dBm, once the link
+was up on 2026-12-07.
 
 ## [0.11.0] — 2026-10-13
 
