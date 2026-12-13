@@ -347,7 +347,7 @@ class Network:
             net_key_index=_as_int(net_key_entry.get("index", 0), "netKeys[0].index"),
             app_key=app_key,
             app_key_index=_as_int(app_key_entry.get("index", 0), "appKeys[0].index"),
-            iv_index=_as_int(data.get("ivIndex", 0), "ivIndex"),
+            iv_index=_int_or_hex(data.get("ivIndex", 0), "ivIndex"),
             nodes=tuple(nodes),
             app_keys=app_keys,
             groups=_parse_groups(data.get("tos_groups", [])),
@@ -454,6 +454,20 @@ def _hex_int(value: object, label: str) -> int:
         return int(value, 16)
     except ValueError as exc:
         raise NetworkModelError(f"'{label}' is not valid hex: {value!r}") from exc
+
+
+def _int_or_hex(value: object, label: str) -> int:
+    """An integer field that some exporters write as a hex string.
+
+    ``ivIndex`` is the case in hand (#59). ThingOS writes it as a JSON number, which is
+    what the Mesh Configuration Database schema calls for; Telink's SIG Mesh app
+    — and the vendor apps built on it — write the same value as a zero-padded hex
+    string, ``"00000000"``. Both mean the same IV Index, so accept both rather
+    than rejecting a network that is otherwise entirely well-formed.
+    """
+    if isinstance(value, str):
+        return _hex_int(value, label)
+    return _as_int(value, label)
 
 
 def _node_name(node: dict) -> str:
