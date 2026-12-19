@@ -497,3 +497,27 @@ def test_groups_defaults_to_empty_without_tos_groups():
     network = Network.from_connect(_doc([_GOOD_NODE]))
 
     assert network.groups == ()
+
+
+def test_iv_index_accepts_hex_string():
+    """Telink's SIG Mesh app writes ivIndex as "00000000", not as a number.
+
+    ThingOS writes a JSON number and the Mesh Configuration Database schema
+    agrees, so the integer path must keep working too — hence both assertions.
+    """
+    with open(FIXTURE, encoding="utf-8") as fh:
+        data = json.load(fh)
+
+    data["ivIndex"] = "0000000c"
+    assert Network.from_connect(data).iv_index == 12
+
+    data["ivIndex"] = 12
+    assert Network.from_connect(data).iv_index == 12
+
+
+def test_iv_index_rejects_nonsense():
+    with open(FIXTURE, encoding="utf-8") as fh:
+        data = json.load(fh)
+    data["ivIndex"] = "not-hex-zz"
+    with pytest.raises(NetworkModelError):
+        Network.from_connect(data)
