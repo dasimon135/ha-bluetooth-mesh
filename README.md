@@ -187,6 +187,12 @@ after that many idle seconds HA releases the lamp so the app can take over, at
 the cost of a few-second reconnect on HA's next command. `0` = always
 connected.
 
+The reverse also happens. If a lamp shows as connectable and recently heard but
+every connection times out, check that the vendor app is not open on a phone:
+it holds the lamp's only slot. When the very first connection failed, the
+entity is `unavailable` and Home Assistant refuses to send it a command, so
+reload the integration's entry to force a new attempt.
+
 ## Installation
 
 Bluetooth Mesh is in the default HACS store, so there is no custom repository
