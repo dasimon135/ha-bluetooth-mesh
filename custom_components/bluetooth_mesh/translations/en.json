@@ -61,6 +61,10 @@
     "proxy_stuck": {
       "title": "Restart the Bluetooth proxy {proxy}",
       "description": "The proxy **{proxy}** (`{proxy_address}`) has refused every connection to the mesh network “{network}” {failures} times in a row, each time within about a second, while it still hears the node. The lamp is not the problem: the proxy itself is stuck on this address, and only restarting it clears the condition.\n\nCut the power to **{proxy}** for a few seconds, then plug it back in. If your own ESPHome configuration gives it a *Restart* button, that works too. **Do not press *Factory reset***: it does not clear this condition, and it can erase the Wi-Fi settings the proxy was set up with. Home Assistant reconnects on its own within seconds of the proxy coming back, and this issue disappears.\n\nThe condition appears when the node disappears (unplugged, out of range) while the proxy is holding a connection to it. Nothing in this integration can clear it from the Home Assistant side."
+    },
+    "nodes_silent": {
+      "title": "No lamp answers on mesh network {network}",
+      "description": "Home Assistant is connected to the mesh network \"{network}\", but none of its nodes answers.\n\nThe most likely cause is a restored Home Assistant backup. Every message carries a number that must keep rising, and the nodes ignore, without any error, a number they have already seen from the same address. A restore moves Home Assistant's counter back.\n\n1. Go to Settings → Devices & Services → Bluetooth Mesh → **Configure**.\n2. In **Transmit from unicast address**, replace the current address ({src_addr}) with `{new_addr}`, or any other address never used before, and submit.\n3. Switch a light on and off.\n\nIf the lights respond, keep the new address. If they do not, put the previous value back and open an issue with the diagnostics download. Do not factory reset the lamps.\n\nThis issue disappears as soon as a node answers."
     }
   },
   "exceptions": {

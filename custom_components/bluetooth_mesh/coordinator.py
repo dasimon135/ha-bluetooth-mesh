@@ -88,6 +88,24 @@ SRC_ADDR = 0x7FFF
 # should not nag the user, so we only raise it once the miss is sustained.
 UNREACHABLE_THRESHOLD = 3
 
+# Consecutive requests left unanswered, on a link that stayed up, before every
+# node is asked in turn whether it hears us at all (see _note_silence).
+SILENT_THRESHOLD = 3
+
+# After a check that found a node answering, how long before silence may start
+# another one: a lamp switched off at the wall would otherwise cost a round of
+# probes every few button presses.
+SILENT_CHECK_INTERVAL = 600.0
+
+# The address the nodes_silent repair suggests to transmit from: the one that
+# brought the lamps back in #61, and the one the README gives.
+SUGGESTED_SRC_ADDR = 0x7FF0
+
+# Where the nodes_silent repair sends the reader for the whole story.
+TROUBLESHOOTING_URL = (
+    "https://github.com/dasimon135/ha-bluetooth-mesh#troubleshooting"
+)
+
 # Store schema version and the SEQ safety margin. The margin is applied ONCE at
 # start (seeded cursor = stored seq + margin), jumping comfortably past anything
 # that might not have been flushed before a crash. It is NOT re-added per command
@@ -293,6 +311,13 @@ class MeshCoordinator:
         # Which repair is on screen, so a plain outage that turns out to be
         # a wedged proxy replaces it instead of being swallowed as "already up".
         self._issue_kind: str | None = None
+        # Requests in a row that no node answered while the link was up, the
+        # check they set off, and the monotonic instant before which another
+        # may not start (see _note_silence).
+        self._unanswered = 0
+        self._silence_task: asyncio.Task | None = None
+        self._next_silence_check = 0.0
+        self._silent_issue = False
         self._probe_unsub: CALLBACK_TYPE | None = None
         self._discovery_unsub: CALLBACK_TYPE | None = None
         # Entities subscribed to availability transitions (see async_add_listener).
@@ -540,6 +565,9 @@ class MeshCoordinator:
         if self._discovery_unsub is not None:
             self._discovery_unsub()
             self._discovery_unsub = None
+        if self._silence_task is not None:
+            self._silence_task.cancel()
+            self._silence_task = None
         async with self._lock:
             await self._teardown()
         # Flush the debounced cursor now: the entry is going away, and a SEQ
@@ -547,6 +575,7 @@ class MeshCoordinator:
         await self._flush_state()
         self._available = False
         self._clear_issue()
+        self._clear_silent_issue()
 
     def _wants_link(self) -> bool:
         """True when keep-alive 0 promised a held link and there is none.
@@ -1053,7 +1082,7 @@ class MeshCoordinator:
         results = await asyncio.gather(*(connect(a) for a in addresses))
         return [link for link in results if link is not None]
 
-    async def _run_connected(self, call):
+    async def _run_connected(self, call, *, expects_answer: bool = True):
         """Reuse (or open) the held proxy connection and run ``call(controller)``.
 
         Under the lock it (re)establishes the keep-alive connection, runs the
@@ -1065,6 +1094,9 @@ class MeshCoordinator:
         skips the multi-second connect. A command that actually errors (a dead
         link, not a mere unconfirmed Status) tears the connection down so the next
         call reconnects fresh. Returns the command's result, or ``None``.
+
+        ``expects_answer`` is False for an unacknowledged group Set, whose
+        result says nothing about whether any node heard it.
         """
         async with self._lock:
             self._cancel_idle()
@@ -1108,6 +1140,10 @@ class MeshCoordinator:
             # Hold the link briefly for the next command; freed on idle timeout.
             if self._controller is not None:
                 self._arm_idle()
+                # Only on a link that survived the call: a lost one explains
+                # the silence, and has its own repairs.
+                if expects_answer:
+                    self._note_silence(answered=result is not None)
             return result
 
     @callback
@@ -1305,7 +1341,7 @@ class MeshCoordinator:
             await controller.set_group_onoff(group_address, on)
             return not controller.failed
 
-        return bool(await self._run_connected(send))
+        return bool(await self._run_connected(send, expects_answer=False))
 
     async def async_set_group_lightness(
         self, group_address: int, level_0_1: float
@@ -1319,7 +1355,7 @@ class MeshCoordinator:
             await controller.set_group_lightness(group_address, level_0_1)
             return not controller.failed
 
-        return bool(await self._run_connected(send))
+        return bool(await self._run_connected(send, expects_answer=False))
 
     async def async_set_ctl(
         self, unicast: int, level_0_1: float, kelvin: int
@@ -1601,6 +1637,95 @@ class MeshCoordinator:
         self._backoff = 0.0
         self._next_attempt = 0.0
         return True
+
+    # ---------------------------------------------------------- silent nodes
+
+    @callback
+    def _note_silence(self, *, answered: bool) -> None:
+        """Count requests nobody answered; past the threshold, ask every node.
+
+        The nodes drop a message whose SEQ is not above the last one they
+        accepted from our address, and say nothing. Restoring a Home Assistant
+        backup puts the stored cursor back below that value: the link is up,
+        the frames go out, and no lamp reacts (#61). Any answer proves our
+        messages are accepted again, so it is what clears the repair.
+        """
+        if answered:
+            self._unanswered = 0
+            self._clear_silent_issue()
+            return
+        self._unanswered += 1
+        if (
+            self._stopped
+            or self._silent_issue
+            or self._unanswered < SILENT_THRESHOLD
+            or monotonic() < self._next_silence_check
+            or (self._silence_task is not None and not self._silence_task.done())
+        ):
+            return
+        self._silence_task = self.hass.async_create_background_task(
+            self._async_check_silence(), f"{DOMAIN} silent nodes check"
+        )
+
+    async def _async_check_silence(self) -> None:
+        """Raise the repair if no node at all answers a Config Relay Get.
+
+        Unanswered commands alone prove little: they may all have gone to one
+        lamp that is switched off at the wall. The node carrying the link is
+        powered, though, so when every node stays silent, our messages are
+        being dropped. The request goes out under each device key, so a wrong
+        AppKey binding cannot pass for this. The lock is released between two
+        nodes, so a command from the user never waits for the whole round.
+        """
+        for node in self._network.nodes:
+            await self.async_get_relay(node.unicast)
+            if self._stopped or self._controller is None:
+                return  # the link went: this silence proves nothing
+            if self._unanswered == 0:
+                self._next_silence_check = monotonic() + SILENT_CHECK_INTERVAL
+                return
+        self._raise_silent_issue()
+
+    def _raise_silent_issue(self) -> None:
+        """Tell the user no node answers, and which address to try instead."""
+        self._silent_issue = True
+        # Below the current address when that one is already in the suggested
+        # range: the nodes may remember every address used before it.
+        preferred = SUGGESTED_SRC_ADDR
+        if preferred - 0x100 < self._src_addr <= preferred:
+            preferred = self._src_addr - 1
+        logger.warning(
+            "the mesh link is up but none of the %d nodes answers; they may be "
+            "dropping messages from %#06x as replays",
+            len(self._network.nodes),
+            self._src_addr,
+        )
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            f"nodes_silent_{self.entry.entry_id}",
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="nodes_silent",
+            translation_placeholders={
+                "network": self._network.name or "mesh",
+                "src_addr": str(self._src_addr),
+                "new_addr": str(self._network.free_unicast(preferred)),
+            },
+            learn_more_url=TROUBLESHOOTING_URL,
+        )
+
+    def _clear_silent_issue(self) -> None:
+        """Delete the repair, kept apart from the proxy ones on purpose.
+
+        Those clear on every new link, and a new link is no sign that the
+        nodes accept our messages.
+        """
+        if self._silent_issue:
+            self._silent_issue = False
+            ir.async_delete_issue(
+                self.hass, DOMAIN, f"nodes_silent_{self.entry.entry_id}"
+            )
 
     # --------------------------------------------------------------- repairs
 

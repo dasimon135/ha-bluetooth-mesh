@@ -41,6 +41,7 @@ from custom_components.bluetooth_mesh.const import (
 )
 from custom_components.bluetooth_mesh.coordinator import (
     SEQ_SAFETY_MARGIN,
+    SILENT_THRESHOLD,
     STORAGE_VERSION,
     UNREACHABLE_THRESHOLD,
     MeshCoordinator,
@@ -2728,3 +2729,160 @@ async def test_lamps_are_re_read_when_a_node_joins_late(hass) -> None:
         # Notified once the node is part of the held links, not before.
         assert notified == [[PROXY_ADDR, OTHER_PROXY_ADDR]]
     await coord.async_stop()
+
+
+# ---------------------------------------------------- nodes that never answer
+
+
+class SilentController(FakeController):
+    """A link that stays up while only ``answering`` nodes reply (#61)."""
+
+    def __init__(self, answering=()) -> None:
+        super().__init__()
+        self.answering = set(answering)
+
+    async def set_onoff(self, unicast, on, *, timeout=5.0, retries=1):
+        await super().set_onoff(unicast, on)
+        return on if unicast in self.answering else None
+
+    async def get_relay(self, unicast, *, timeout=5.0):
+        self.calls.append(("get_relay", unicast))
+        self.seq += 1
+        return "relay-sentinel" if unicast in self.answering else None
+
+    @property
+    def probed(self) -> list[int]:
+        return [call[1] for call in self.calls if call[0] == "get_relay"]
+
+
+def _silent_issue(hass, entry):
+    return ir.async_get(hass).async_get_issue(
+        DOMAIN, f"nodes_silent_{entry.entry_id}"
+    )
+
+
+async def _press(hass, coord, times: int, unicast: int = 0x000C) -> None:
+    for _ in range(times):
+        await coord.async_set_onoff(unicast, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_a_mesh_where_no_node_answers_raises_a_repair(hass) -> None:
+    entry = _entry_for(hass, _doc([_lamp(0x000C), _lamp(0x0019)]))
+    fake = SilentController()
+    with _patch_transport(fake):
+        coord = MeshCoordinator(hass, entry)
+        await coord.async_start()
+
+        await _press(hass, coord, SILENT_THRESHOLD - 1)
+        assert fake.probed == []
+        assert _silent_issue(hass, entry) is None
+
+        await _press(hass, coord, 1)
+        assert fake.probed == [0x000C, 0x0019]
+        issue = _silent_issue(hass, entry)
+        assert issue is not None
+        assert issue.translation_key == "nodes_silent"
+        assert issue.translation_placeholders["src_addr"] == "32767"
+        assert issue.translation_placeholders["new_addr"] == "32752"
+
+        await coord.async_stop()
+    assert _silent_issue(hass, entry) is None
+
+
+async def test_one_lamp_switched_off_at_the_wall_raises_nothing(hass) -> None:
+    """Another node answers: our messages get through, that lamp is just off."""
+    entry = _entry_for(hass, _doc([_lamp(0x000C), _lamp(0x0019)]))
+    fake = SilentController(answering={0x0019})
+    with _patch_transport(fake):
+        coord = MeshCoordinator(hass, entry)
+        await coord.async_start()
+        await _press(hass, coord, SILENT_THRESHOLD)
+        assert fake.probed == [0x000C, 0x0019]
+        assert _silent_issue(hass, entry) is None
+
+        # And the check is not repeated for every further press.
+        await _press(hass, coord, SILENT_THRESHOLD * 2)
+        assert fake.probed == [0x000C, 0x0019]
+        await coord.async_stop()
+
+
+async def test_the_repair_survives_a_new_link_and_clears_on_an_answer(hass) -> None:
+    """A timed keep-alive relinks all the time; only an answer is good news."""
+    entry = _entry_for(hass, _doc([_lamp(0x000C)]))
+    fake = SilentController()
+    with _patch_transport(fake):
+        coord = MeshCoordinator(hass, entry)
+        await coord.async_start()
+        await _press(hass, coord, SILENT_THRESHOLD)
+        assert _silent_issue(hass, entry) is not None
+
+        async with coord._lock:
+            await coord._teardown()
+        await _press(hass, coord, 1)
+        assert _silent_issue(hass, entry) is not None
+
+        fake.answering = {0x000C}
+        await _press(hass, coord, 1)
+        assert _silent_issue(hass, entry) is None
+        await coord.async_stop()
+
+
+async def test_a_link_lost_during_the_check_proves_nothing(hass) -> None:
+    entry = _entry_for(hass, _doc([_lamp(0x000C), _lamp(0x0019)]))
+    fake = SilentController()
+
+    async def dies(unicast, *, timeout=5.0):
+        raise MeshTransportError("link gone")
+
+    fake.get_relay = dies
+    with _patch_transport(fake):
+        coord = MeshCoordinator(hass, entry)
+        await coord.async_start()
+        await _press(hass, coord, SILENT_THRESHOLD)
+        assert _silent_issue(hass, entry) is None
+        await coord.async_stop()
+
+
+async def test_no_link_and_group_sets_do_not_count_as_silence(hass) -> None:
+    """Without a link nothing was sent; a group Set has no answer to wait for."""
+    entry = _entry_for(hass, _doc([_lamp(0x000C)]))
+    fake = SilentController()
+    with _patch_transport(fake):
+        coord = MeshCoordinator(hass, entry)
+        await coord.async_start()
+        for _ in range(SILENT_THRESHOLD):
+            assert await coord.async_set_group_onoff(0xC000, True) is True
+        assert coord._unanswered == 0
+        # Nor does a group Set that left count as an answer.
+        await _press(hass, coord, 1)
+        await coord.async_set_group_onoff(0xC000, True)
+        assert coord._unanswered == 1
+        await coord.async_stop()
+
+    with _patch_transport(fake, address=None):
+        coord = MeshCoordinator(hass, entry)
+        await coord.async_start()
+        await _press(hass, coord, SILENT_THRESHOLD)
+        assert coord._unanswered == 0
+        assert _silent_issue(hass, entry) is None
+        await coord.async_stop()
+
+
+@pytest.mark.parametrize(
+    ("configured", "suggested"), [(0, "32752"), (32752, "32751"), (5, "32752")]
+)
+async def test_the_suggested_address_is_a_new_one(
+    hass, configured, suggested
+) -> None:
+    entry = _entry_for(hass, _doc([_lamp(0x000C)]))
+    hass.config_entries.async_update_entry(
+        entry, options={CONF_SRC_ADDR: configured}
+    )
+    with _patch_transport(SilentController()):
+        coord = MeshCoordinator(hass, entry)
+        await coord.async_start()
+        await _press(hass, coord, SILENT_THRESHOLD)
+        issue = _silent_issue(hass, entry)
+        assert issue.translation_placeholders["new_addr"] == suggested
+        await coord.async_stop()

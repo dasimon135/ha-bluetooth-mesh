@@ -6,6 +6,17 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **A repair when the mesh link is up but no node answers**
+  ([#61](https://github.com/dasimon135/ha-bluetooth-mesh/issues/61)). After a
+  Home Assistant backup is restored, the nodes can ignore every message in
+  silence: the integration looks connected and no lamp reacts. After three
+  requests in a row without an answer, the integration now asks every node
+  whether it hears it. If none does, a repair explains the likely cause and
+  gives an address to transmit from instead. A single lamp switched off at the
+  wall does not raise it, and it clears as soon as any node answers.
+
 ## [0.12.0] — 2026-12-07
 
 Two additions, both contributed by
