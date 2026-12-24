@@ -17,6 +17,16 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gives an address to transmit from instead. A single lamp switched off at the
   wall does not raise it, and it clears as soon as any node answers.
 
+### Fixed
+
+- **The proxy filter messages are encrypted the way the specification asks.**
+  When it connects, the integration tells the proxy node which replies to
+  forward. Those messages used the nonce of ordinary mesh traffic instead of
+  the one reserved for proxy configuration, so a node following the
+  specification dropped them without a word. Lamps still answered, because
+  such a node also learns our address from the first command it receives.
+  Checked on a Häfele lamp, which now confirms the filter on every connection.
+
 ## [0.12.0] — 2026-12-07
 
 Two additions, both contributed by

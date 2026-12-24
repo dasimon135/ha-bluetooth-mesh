@@ -242,13 +242,14 @@ class MeshController:
         Setting the type (which clears the list) and adding our own address is
         what makes confirmed state possible.
 
-        Fire-and-forget by design. The spec says the server answers each change
-        with a Filter Status, but a real ThingOS/Häfele lamp applies the filter
-        and never sends one, so waiting for it added its whole timeout to every
-        connection and warned about replies that were in fact being forwarded.
-        Nothing is lost by not waiting: both messages are queued on the ordered
+        Fire-and-forget by design: the server answers each change with a Filter
+        Status, which is recorded when it arrives, but no command needs it. Up
+        to 0.12.0 these messages went out under the wrong nonce, so the proxy
+        dropped them and never answered; replies still came back because a proxy
+        also adds the source of whatever valid traffic it receives to its accept
+        list. Nothing is lost by not waiting: both messages are queued on the ordered
         TX pump ahead of any command, so the filter is in place before the first
-        Set reaches the node. A Status is still recorded if one does arrive.
+        Set reaches the node.
         """
         try:
             self._send_proxy_config(set_filter_type(FILTER_ACCEPT_LIST))

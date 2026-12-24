@@ -215,7 +215,8 @@ class MeshNode:
 
         Proxy configuration travels with ``CTL=1``, ``TTL=0`` and the unassigned
         address as destination: it is consumed by the proxy node we are
-        connected to, never relayed into the mesh. It still burns a SEQ like any
+        connected to, never relayed into the mesh. It is encrypted under the
+        proxy nonce rather than the network one (§3.8.5.4), and still burns a SEQ like any
         other network PDU.
 
         Returned rather than sent: it must go out in a Proxy PDU of type
@@ -227,6 +228,7 @@ class MeshNode:
         return network.encode(
             self._ctx, ctl=True, ttl=0, seq=self._ctx.next_seq(),
             src=self._src, dst=0x0000, transport_pdu=message,
+            proxy_config=True,
         )
 
     def parse_proxy_config_pdu(self, raw: bytes) -> bytes | None:
@@ -236,7 +238,7 @@ class MeshNode:
         one, so the destination is deliberately not checked.
         """
         try:
-            pdu = network.decode(self._ctx, raw)
+            pdu = network.decode(self._ctx, raw, proxy_config=True)
         except NetworkError as exc:
             logger.debug("ignoring proxy config PDU: %s", exc)
             return None
