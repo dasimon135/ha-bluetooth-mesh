@@ -217,7 +217,8 @@ network.
 **What you see.** The integration connects, but every light is `unknown` and
 every command times out, while a physical remote on the same mesh still works.
 In the diagnostics download, `connected` is `true` and `answered` is `false`
-for every node.
+for every node. Versions after 0.12.0 also raise a repair, *No lamp answers
+on mesh network …*, which suggests an address to use.
 
 **Why.** Every mesh message carries a number that must keep rising. Each node
 remembers the last one it accepted from a given address and drops anything
