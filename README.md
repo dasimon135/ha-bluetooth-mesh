@@ -212,6 +212,23 @@ network.
 
 ## Troubleshooting
 
+### Every connection times out although the lamp is heard
+
+**What you see.** The lights are unavailable and the log says `mesh connect
+failed: TimeoutError`, while the *No Bluetooth proxy for mesh network …* repair
+lists the lamp as `connectable=yes`, heard a few seconds ago.
+
+**Why.** This usually means the vendor app is open on a phone. It holds the
+lamp's only proxy slot, and the lamp keeps advertising while the slot is taken,
+so everything looks healthy from the Home Assistant side.
+
+**What to do.** Force-quit the app on every phone that uses it; closing its
+window may not be enough. Home Assistant retries on its own, but after several
+failures it can wait up to five minutes. To try at once, reload the integration
+(Settings → Devices & Services → *Bluetooth Mesh* → ⋮ → **Reload**). Switching
+a light on does not help here: Home Assistant does not send commands to an
+unavailable entity.
+
 ### No lamp responds after restoring a Home Assistant backup
 
 **What you see.** The integration connects, but every light is `unknown` and
