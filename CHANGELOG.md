@@ -6,15 +6,20 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-25
+
+Lights can now fade, using Home Assistant's own `transition`. Entities, options
+and the network you imported stay as they are, and a command without a
+`transition` is sent exactly as before.
+
 ### Added
 
 - **Lights can fade.** `transition` now works on `light.turn_on` and
   `light.turn_off`, for brightness, colour temperature and on/off, on single
-  lamps and on groups. The lamp does the fading itself, from one command. A
-  command without a `transition` is sent exactly as before, and on/off-only
-  outputs do not offer it. Checked on a Häfele Connect Mesh lamp; group fades
-  are covered by automated tests only, and a lamp that ignores the duration
-  will change at once.
+  lamps and on groups
+  ([#69](https://github.com/dasimon135/ha-bluetooth-mesh/pull/69)). The lamp
+  does the fading itself, from one command. On/off-only outputs do not offer
+  it.
 
 ### Changed
 
@@ -29,6 +34,18 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ([#61](https://github.com/dasimon135/ha-bluetooth-mesh/issues/61)). The
   warning now says to check the lamp's power first, and to power-cycle it only
   if other lamps respond.
+
+### Hardware validation
+
+Checked on a Häfele Connect Mesh lamp, through Home Assistant and an ESPHome
+Bluetooth proxy: fades of brightness, of colour temperature, of both together,
+off and on. All were visibly gradual, and the lamp came back at its previous
+brightness.
+
+Not checked on hardware: fading a mesh group, which only automated tests cover,
+and lamps of other brands. A lamp whose firmware ignores the duration will
+change at once. If yours does, or if a group fades oddly, please
+[open an issue](https://github.com/dasimon135/ha-bluetooth-mesh/issues).
 
 ## [0.12.0] — 2026-12-25
 
