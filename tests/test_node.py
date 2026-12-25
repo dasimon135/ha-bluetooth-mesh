@@ -81,7 +81,7 @@ def test_proxy_config_pdu_round_trip():
     message = bytes([0x00, 0x00])  # Set Filter Type: accept list
 
     pdu = a.build_proxy_config_pdu(message)
-    decoded = network.decode(b.ctx, pdu)
+    decoded = network.decode(b.ctx, pdu, proxy_config=True)
 
     assert decoded.ctl is True
     assert decoded.ttl == 0
@@ -89,6 +89,48 @@ def test_proxy_config_pdu_round_trip():
     assert decoded.src == 0x0001
     assert b.parse_proxy_config_pdu(pdu) == message
     assert sent == []  # built, not sent: the caller routes it (proxy PDU type)
+
+
+# Mesh Profile sample data for a Set Filter Type (accept list) message:
+# SRC 0x0001, SEQ 0x000001, IV Index 0x12345678. The 64-bit NetMIC only
+# verifies under the proxy nonce (type 0x03), which is the point.
+PROXY_SAMPLE_NET_KEY = bytes.fromhex("d1aafb2a1a3c281cbdb0e960edfad852")
+PROXY_SAMPLE_PDU = bytes.fromhex("10386bd60efbbb8b8c28512e792d3711f4b526")
+
+
+def _proxy_sample_node(src_addr: int) -> MeshNode:
+    return MeshNode(
+        netkey=PROXY_SAMPLE_NET_KEY, appkey=APP_KEY, iv_index=IV_INDEX,
+        src_addr=src_addr, send_network_pdu=lambda pdu: None, seq=1,
+    )
+
+
+def test_proxy_config_pdu_matches_the_spec_sample():
+    """Under the network nonce a real proxy silently drops the message.
+
+    A round trip between two of our own nodes cannot catch that: both ends
+    make the same mistake.
+    """
+    node = _proxy_sample_node(0x0001)
+    assert node.build_proxy_config_pdu(bytes([0x00, 0x00])) == PROXY_SAMPLE_PDU
+
+
+def test_parse_proxy_config_pdu_reads_the_spec_sample():
+    """The Filter Status comes back under the same nonce."""
+    node = _proxy_sample_node(0x0002)
+    assert node.parse_proxy_config_pdu(PROXY_SAMPLE_PDU) == bytes([0x00, 0x00])
+
+
+def test_proxy_config_pdu_is_not_mesh_traffic():
+    """The two nonces keep the kinds apart, in both directions."""
+    a, b, _ = make_pair()
+    with pytest.raises(network.NetworkError):
+        network.decode(b.ctx, a.build_proxy_config_pdu(bytes([0x00, 0x00])))
+    mesh_pdu = network.encode(
+        a.ctx, ctl=True, ttl=0, seq=5, src=0x0001, dst=0x0000,
+        transport_pdu=bytes([0x00, 0x00]),
+    )
+    assert b.parse_proxy_config_pdu(mesh_pdu) is None
 
 
 def test_proxy_config_pdu_consumes_a_seq():

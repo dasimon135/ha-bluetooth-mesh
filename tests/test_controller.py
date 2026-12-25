@@ -543,11 +543,9 @@ async def test_start_configures_the_proxy_filter():
 async def test_start_does_not_wait_for_a_filter_status():
     """start() must not block on a confirmation the proxy may never send.
 
-    Hardware finding (2026-07-26, Häfele/ThingOS lamp): the lamp APPLIES the
-    filter — Status replies started coming back — but never answers with a
-    Filter Status. Blocking on one therefore added its full timeout to every
-    single connection for nothing, and warned that replies "may not be
-    forwarded" while they demonstrably were. The two messages are queued on the
+    No command needs the confirmation, so a proxy that stays silent must not
+    cost its timeout on every connection. (The Häfele lamp seemed to be one on
+    2026-07-26; in fact our messages used the wrong nonce.) The two messages are queued on the
     ordered TX pump ahead of any command, so the filter is in place before the
     first Set regardless; waiting buys nothing.
     """

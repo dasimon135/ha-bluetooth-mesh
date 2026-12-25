@@ -187,12 +187,6 @@ after that many idle seconds HA releases the lamp so the app can take over, at
 the cost of a few-second reconnect on HA's next command. `0` = always
 connected.
 
-The reverse also happens. If a lamp shows as connectable and recently heard but
-every connection times out, check that the vendor app is not open on a phone:
-it holds the lamp's only slot. When the very first connection failed, the
-entity is `unavailable` and Home Assistant refuses to send it a command, so
-reload the integration's entry to force a new attempt.
-
 ## Installation
 
 Bluetooth Mesh is in the default HACS store, so there is no custom repository
@@ -215,6 +209,54 @@ A Bluetooth transport is required: an ESPHome Bluetooth proxy on your network,
 or a local Bluetooth adapter usable by Home Assistant. At least one mesh lamp
 must be powered and in range of that proxy for Home Assistant to reach the
 network.
+
+## Troubleshooting
+
+### Every connection times out although the lamp is heard
+
+**What you see.** The lights are unavailable and the log says `mesh connect
+failed: TimeoutError`, while the *No Bluetooth proxy for mesh network …* repair
+lists the lamp as `connectable=yes`, heard a few seconds ago.
+
+**Why.** This usually means the vendor app is open on a phone. It holds the
+lamp's only proxy slot, and the lamp keeps advertising while the slot is taken,
+so everything looks healthy from the Home Assistant side.
+
+**What to do.** Force-quit the app on every phone that uses it; closing its
+window may not be enough. Home Assistant retries on its own, but after several
+failures it can wait up to five minutes. To try at once, reload the integration
+(Settings → Devices & Services → *Bluetooth Mesh* → ⋮ → **Reload**). Switching
+a light on does not help here: Home Assistant does not send commands to an
+unavailable entity.
+
+### No lamp responds after restoring a Home Assistant backup
+
+**What you see.** The integration connects, but every light is `unknown` and
+every command times out, while a physical remote on the same mesh still works.
+In the diagnostics download, `connected` is `true` and `answered` is `false`
+for every node. Since 0.12.0 it also raises a repair, *No lamp answers
+on mesh network …*, which suggests an address to use.
+
+**Why.** Every mesh message carries a number that must keep rising. Each node
+remembers the last one it accepted from a given address and drops anything
+that is not higher, without an error. Home Assistant stores its own counter
+with the rest of its data, so restoring a backup moves it back, and the nodes
+ignore it until it passes the old value.
+
+**What to do.** Send from an address the nodes have never heard from:
+
+1. Go to Settings → Devices & Services → *Bluetooth Mesh* → **Configure**.
+2. In **Transmit from unicast address**, enter `32752` and submit.
+3. Switch a light on and off.
+
+If the lights respond, keep that address: going back to `0` or to the previous
+one brings the problem back. After another restore, use a different address
+you have never used, such as `32751`. A backup made before the change also
+restores the old address.
+
+If nothing changes, the cause is elsewhere: put the previous value back and
+open an issue as described under [Support](#support). There is no need to
+factory reset the lamps to try this.
 
 ## Development
 
