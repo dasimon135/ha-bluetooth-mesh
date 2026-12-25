@@ -64,6 +64,9 @@ HA_BRIGHTNESS_MAX = 255
 # a safe default rather than the raw model limits.
 DEFAULT_MIN_KELVIN = 2700
 DEFAULT_MAX_KELVIN = 6500
+# A node asked for its range may answer with the model's own limits. That is
+# not a range the lamp tracks, so it counts as no answer (#59).
+FULL_MODEL_RANGE = (800, 20000)
 
 # Known company identifiers → friendly manufacturer names. Unknown CIDs fall
 # back to the raw hex (see ``_manufacturer``).
@@ -441,15 +444,15 @@ class MeshLight(LightEntity):
 
         The range is asked for once. It changes the exposed limits — and with
         them the mirror's pivot — so a lamp whose real range is not the assumed
-        2700..6500 stops being quietly mis-mirrored. A silent or invalid answer
-        leaves the default standing rather than collapsing the range to nothing.
+        2700..6500 stops being quietly mis-mirrored. A silent or invalid answer,
+        or the full span of the model, leaves the default standing.
         """
         if not self._range_read:
             self._range_read = True
             ctl_range = await self._coordinator.async_get_ctl_temperature_range(
                 self._ctl_unicast
             )
-            if ctl_range is not None:
+            if ctl_range is not None and ctl_range != FULL_MODEL_RANGE:
                 self._attr_min_color_temp_kelvin = ctl_range[0]
                 self._attr_max_color_temp_kelvin = ctl_range[1]
 

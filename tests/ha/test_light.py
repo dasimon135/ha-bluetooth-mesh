@@ -808,6 +808,33 @@ async def test_a_silent_range_leaves_the_default_standing(hass) -> None:
     assert light.max_color_temp_kelvin == 6500
 
 
+async def test_the_full_model_span_is_no_answer(hass) -> None:
+    """800..20000 K is the model's own limits, not what the lamp can do (#59).
+
+    A Telink node answers exactly that while its lamp does 1800..10000 K.
+    Exposing it lets an automation ask for 1000 K and get nothing sensible.
+    """
+    light, coordinator = _light()
+    coordinator.ctl_range = (800, 20000)
+
+    await light.async_refresh_state()
+
+    assert light.min_color_temp_kelvin == 2700
+    assert light.max_color_temp_kelvin == 6500
+
+
+@pytest.mark.parametrize("ctl_range", [(800, 10000), (1800, 20000)])
+async def test_one_model_limit_alone_is_still_an_answer(hass, ctl_range) -> None:
+    """Only the exact pair says "I don't know"; anything narrower is believed."""
+    light, coordinator = _light()
+    coordinator.ctl_range = ctl_range
+
+    await light.async_refresh_state()
+
+    assert light.min_color_temp_kelvin == ctl_range[0]
+    assert light.max_color_temp_kelvin == ctl_range[1]
+
+
 async def test_the_mirror_pivots_on_the_range_that_was_read(hass) -> None:
     """The inversion is around the lamp's OWN midpoint, not an assumed one.
 

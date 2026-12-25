@@ -8,6 +8,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A lamp that answers 800 to 20000 K keeps the 2700 to 6500 K default**
+  ([#59](https://github.com/dasimon135/ha-bluetooth-mesh/issues/59)). That span
+  is the limit of the mesh model, not what the lamp can do, and exposing it let
+  automations ask for temperatures the lamp does not have. A lamp whose real
+  range is wider than the default shows the narrower one.
+
 - **The log no longer claims that a silent lamp "answers reads but not
   writes".** The integration had not checked that, and it was wrong when no
   lamp answered at all
