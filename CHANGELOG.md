@@ -6,7 +6,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.13.0] — 2026-12-25
+## [0.13.0] — 2026-12-26
 
 Lights can now fade, using Home Assistant's own `transition`. Entities, options
 and the network you imported stay as they are, and a command without a
