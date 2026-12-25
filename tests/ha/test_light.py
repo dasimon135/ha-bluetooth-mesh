@@ -906,7 +906,12 @@ async def test_an_unacknowledged_turn_on_keeps_the_previous_state(hass, caplog) 
     assert light.is_on is False
     warned = [r for r in caplog.records if r.levelname == "WARNING"]
     assert len(warned) == 1
-    assert "did not acknowledge" in warned[0].getMessage()
+    message = warned[0].getMessage()
+    assert "did not acknowledge" in message
+    # Nothing here has checked that the node still answers reads: a lamp
+    # without power, or one dropping our messages (#61), gets this line too.
+    assert "reads" not in message
+    assert "has power" in message
 
 
 async def test_an_unacknowledged_turn_off_keeps_the_lamp_on(hass) -> None:
