@@ -563,7 +563,10 @@ class MeshLight(LightEntity):
 
         Silence while the mesh is unreachable is the coordinator's news (it
         warns, and takes the entity unavailable); the entity only reports the
-        other case, a node that is reachable and does not answer its writes.
+        other case, a link that is up and a node that does not answer. Why it
+        does not is unknown here: no power, a node that stopped applying
+        writes, or one dropping our messages as replays (#61, for which the
+        coordinator raises a repair when every node is silent).
         """
         if answered:
             if self._unacknowledged:
@@ -579,8 +582,8 @@ class MeshLight(LightEntity):
         if self._unacknowledged == 1 and self._coordinator.available:
             logger.warning(
                 "mesh node %#06x did not acknowledge %s; showing its last known "
-                "state. It answers reads but not writes: power-cycle it if this "
-                "persists",
+                "state. If this persists, check that the lamp has power; if it "
+                "does and other lamps respond, power-cycle it",
                 self._unicast,
                 command,
             )
