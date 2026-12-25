@@ -23,7 +23,7 @@ import pytest
 pytest.importorskip("homeassistant")
 pytest.importorskip("pytest_homeassistant_custom_component")
 
-from homeassistant.components.light import ColorMode
+from homeassistant.components.light import ColorMode, LightEntityFeature
 
 from custom_components.bluetooth_mesh.btmesh.network_model import (
     Element,
@@ -60,6 +60,8 @@ class FakeCoordinator:
         self.network = network
         self.available = available
         self.calls: list[tuple] = []
+        # The transition each Set was given, in the order they were sent.
+        self.transitions: list[float | None] = []
         # What the lamp reports when asked (None = it stayed silent).
         self.onoff = onoff
         self.lightness = lightness
@@ -82,12 +84,16 @@ class FakeCoordinator:
         for callback_ in list(self.listeners):
             callback_()
 
-    async def async_set_onoff(self, unicast: int, on: bool) -> bool:
+    async def async_set_onoff(self, unicast: int, on: bool, *, transition=None) -> bool:
         self.calls.append(("set_onoff", unicast, on))
+        self.transitions.append(transition)
         return on if self.acknowledge else None
 
-    async def async_set_lightness(self, unicast: int, level_0_1: float) -> int:
+    async def async_set_lightness(
+        self, unicast: int, level_0_1: float, *, transition=None
+    ) -> int:
         self.calls.append(("set_lightness", unicast, level_0_1))
+        self.transitions.append(transition)
         return round(level_0_1 * 0xFFFF) if self.acknowledge else None
 
     async def async_get_lightness(self, unicast: int) -> int:
@@ -100,13 +106,17 @@ class FakeCoordinator:
         return self.onoff
 
     async def async_set_ctl(
-        self, unicast: int, level_0_1: float, kelvin: int
+        self, unicast: int, level_0_1: float, kelvin: int, *, transition=None
     ) -> int:
         self.calls.append(("set_ctl", unicast, level_0_1, kelvin))
+        self.transitions.append(transition)
         return kelvin if self.acknowledge else None
 
-    async def async_set_ctl_temperature(self, unicast: int, kelvin: int) -> int:
+    async def async_set_ctl_temperature(
+        self, unicast: int, kelvin: int, *, transition=None
+    ) -> int:
         self.calls.append(("set_ctl_temperature", unicast, kelvin))
+        self.transitions.append(transition)
         return kelvin if self.acknowledge else None
 
     async def async_get_ctl_temperature(self, unicast: int) -> int | None:
@@ -123,14 +133,18 @@ class FakeCoordinator:
         self.calls.append(("get_ctl_temperature_range", unicast))
         return self.ctl_range
 
-    async def async_set_group_onoff(self, group_address: int, on: bool) -> bool:
+    async def async_set_group_onoff(
+        self, group_address: int, on: bool, *, transition=None
+    ) -> bool:
         self.calls.append(("set_group_onoff", group_address, on))
+        self.transitions.append(transition)
         return self.group_link
 
     async def async_set_group_lightness(
-        self, group_address: int, level_0_1: float
+        self, group_address: int, level_0_1: float, *, transition=None
     ) -> bool:
         self.calls.append(("set_group_lightness", group_address, level_0_1))
+        self.transitions.append(transition)
         return self.group_link
 
 
@@ -1614,11 +1628,11 @@ async def test_a_mixed_group_whose_dimming_did_not_leave_stays_lit(hass) -> None
     dimmer._is_on, dimmer._brightness = False, 40
     answers = iter([True, False])  # OnOff leaves, then the link is gone
 
-    async def lightness_fails(group_address, level_0_1):
+    async def lightness_fails(group_address, level_0_1, **_):
         coordinator.calls.append(("set_group_lightness", group_address, level_0_1))
         return next(answers)
 
-    async def onoff_leaves(group_address, on):
+    async def onoff_leaves(group_address, on, **_):
         coordinator.calls.append(("set_group_onoff", group_address, on))
         return next(answers)
 
@@ -1771,3 +1785,58 @@ async def test_a_group_shows_the_average_temperature_of_its_lit_members(
 
     second._is_on = False
     assert group.color_temp_kelvin == 3000
+
+
+# ---------------------------------------------------------------------------
+# Transitions
+
+
+def test_only_a_light_that_dims_offers_a_transition() -> None:
+    """A relay has nothing to fade; Home Assistant then drops the parameter."""
+    dimmable, _ = _light()
+    relay, _ = _light(_onoff_only_network(), 0x0020)
+
+    assert dimmable.supported_features == LightEntityFeature.TRANSITION
+    assert relay.supported_features == LightEntityFeature(0)
+
+
+async def test_a_transition_goes_with_every_set_of_a_turn_on() -> None:
+    light, coordinator = _light()
+
+    await light.async_turn_on(brightness=128, color_temp_kelvin=4000, transition=5.0)
+
+    assert [c[0] for c in coordinator.calls] == ["set_lightness", "set_ctl_temperature"]
+    assert coordinator.transitions == [5.0, 5.0]
+
+
+async def test_a_bare_turn_on_and_a_turn_off_carry_the_transition() -> None:
+    light, coordinator = _light()
+
+    await light.async_turn_on(transition=3.0)
+    await light.async_turn_off(transition=4.0)
+
+    assert [c[0] for c in coordinator.calls] == ["set_onoff", "set_onoff"]
+    assert coordinator.transitions == [3.0, 4.0]
+
+
+async def test_without_a_transition_the_lamp_keeps_its_own_default() -> None:
+    light, coordinator = _light()
+
+    await light.async_turn_on(brightness=128)
+    await light.async_turn_off()
+
+    assert coordinator.transitions == [None, None]
+
+
+async def test_a_group_fades_all_its_members(hass) -> None:
+    added, coordinator = await _setup(hass, _two_output_network_with_group())
+    group = next(light for light in added if isinstance(light, MeshGroupLight))
+    for light in added:
+        light.async_write_ha_state = lambda: None
+    coordinator.transitions.clear()
+
+    await group.async_turn_on(brightness=128, transition=2.0)
+    await group.async_turn_off(transition=6.0)
+
+    assert group.supported_features == LightEntityFeature.TRANSITION
+    assert coordinator.transitions == [2.0, 6.0]
