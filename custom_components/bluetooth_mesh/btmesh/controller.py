@@ -243,8 +243,8 @@ class MeshController:
         what makes confirmed state possible.
 
         Fire-and-forget by design: the server answers each change with a Filter
-        Status, which is recorded when it arrives, but no command needs it. Up
-        to 0.12.0 these messages went out under the wrong nonce, so the proxy
+        Status, which is recorded when it arrives, but no command needs it. Before
+        0.12.0 these messages went out under the wrong nonce, so the proxy
         dropped them and never answered; replies still came back because a proxy
         also adds the source of whatever valid traffic it receives to its accept
         list. Nothing is lost by not waiting: both messages are queued on the ordered

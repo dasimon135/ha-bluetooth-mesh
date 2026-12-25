@@ -6,32 +6,15 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Added
+## [0.12.0] — 2026-12-25
 
-- **A repair when the mesh link is up but no node answers**
-  ([#61](https://github.com/dasimon135/ha-bluetooth-mesh/issues/61)). After a
-  Home Assistant backup is restored, the nodes can ignore every message in
-  silence: the integration looks connected and no lamp reacts. After three
-  requests in a row without an answer, the integration now asks every node
-  whether it hears it. If none does, a repair explains the likely cause and
-  gives an address to transmit from instead. A single lamp switched off at the
-  wall does not raise it, and it clears as soon as any node answers.
+Colour temperature for groups, a warning when the lamps stop listening, and
+networks made by Telink apps can be imported. Entities, options and the
+network you imported stay as they are.
 
-### Fixed
-
-- **The proxy filter messages are encrypted the way the specification asks.**
-  When it connects, the integration tells the proxy node which replies to
-  forward. Those messages used the nonce of ordinary mesh traffic instead of
-  the one reserved for proxy configuration, so a node following the
-  specification dropped them without a word. Lamps still answered, because
-  such a node also learns our address from the first command it receives.
-  Checked on a Häfele lamp, which now confirms the filter on every connection.
-
-## [0.12.0] — 2026-12-07
-
-Two additions, both contributed by
-[@beninhos](https://github.com/beninhos). Nothing changes for a group whose
-lamps have no colour temperature, or for an install with a single proxy.
+Thanks to [@beninhos](https://github.com/beninhos), who wrote the first two
+additions, and to [@chrispyness77](https://github.com/chrispyness77) for the
+Telink import.
 
 ### Added
 
@@ -59,6 +42,30 @@ lamps have no colour temperature, or for an install with a single proxy.
   link comes up, because a Häfele node goes silent once connected and Home
   Assistant forgets it a few minutes later.
 
+- **A repair when the mesh link is up but no node answers**
+  ([#61](https://github.com/dasimon135/ha-bluetooth-mesh/issues/61)). After a
+  Home Assistant backup is restored, the nodes can ignore every message in
+  silence: the integration looks connected and no lamp reacts. After three
+  requests in a row without an answer, the integration now asks every node
+  whether it hears it. If none does, a repair explains the likely cause and
+  gives an address to transmit from instead. A single lamp switched off at the
+  wall does not raise it, and it clears as soon as any node answers.
+
+### Fixed
+
+- **A network exported by a Telink SIG Mesh app can be imported**
+  ([#60](https://github.com/dasimon135/ha-bluetooth-mesh/pull/60)). These apps
+  write the IV Index as a hexadecimal string where Häfele writes a number, and
+  the import stopped there with *'ivIndex' must be an integer*.
+
+- **The proxy filter messages are encrypted the way the specification asks.**
+  When it connects, the integration tells the proxy node which replies to
+  forward. Those messages used the nonce of ordinary mesh traffic instead of
+  the one reserved for proxy configuration, so a node following the
+  specification dropped them without a word. Lamps still answered, because
+  such a node also learns our address from the first command it receives.
+  Checked on a Häfele lamp, which now confirms the filter on every connection.
+
 ### Changed
 
 - **The README installs from the default HACS store.** Bluetooth Mesh is in
@@ -66,15 +73,20 @@ lamps have no colour temperature, or for an install with a single proxy.
 
 ### Hardware validation
 
-The colour-temperature path was run by @beninhos on two Häfele Loox
-tunable-white strips in one group (Home Assistant 2026.11.3, ESPHome proxy
-2026.8.2), in an earlier version of the change; the release candidate is
-being checked there before the stable release. It cannot be checked on the
-maintainer's install, which has a single tunable-white lamp and no group. The
-`heard_by` attribute ran on @beninhos' install on 2026-12-06 and still listed
-the proxy eleven minutes into the link; on the maintainer's install, the
-release candidate listed both proxies in range, with their dBm, once the link
-was up on 2026-12-07.
+- **Group colour temperature: not confirmed on this exact version.**
+  @beninhos ran it on two Häfele Loox tunable-white strips in one group (Home
+  Assistant 2026.11.3, ESPHome proxy 2026.8.2) in an earlier version of the
+  change. The maintainer has a single lamp and no group, so the final code is
+  covered by automated tests only. If a group misbehaves, please open an issue.
+- **`heard_by`:** ran on @beninhos' install, and on the maintainer's, where the
+  release candidate listed both proxies in range with their dBm.
+- **The repair for silent nodes:** on the maintainer's Häfele lamp, the fault
+  was reproduced by moving the message counter back. The repair appeared, and
+  went away once the counter was restored.
+- **The proxy filter:** on the same lamp, over two connections. On/off,
+  brightness, colour temperature and reading the state back all work. Not
+  tried with several proxy nodes connected at once.
+- **The Telink import:** by @chrispyness77, on a PeseTech/Lepu skylight.
 
 ## [0.11.0] — 2026-10-13
 
