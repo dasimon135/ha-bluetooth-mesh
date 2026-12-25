@@ -6,6 +6,21 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Lights can fade.** `transition` now works on `light.turn_on` and
+  `light.turn_off`, for brightness, colour temperature and on/off, on single
+  lamps and on groups. The lamp does the fading itself, from one command. A
+  command without a `transition` is sent exactly as before, and on/off-only
+  outputs do not offer it. Checked on a Häfele Connect Mesh lamp; group fades
+  are covered by automated tests only, and a lamp that ignores the duration
+  will change at once.
+
+### Changed
+
+- A lamp read in the middle of a fade now shows the state it is heading for,
+  not the one it is passing through. Colour temperature already did.
+
 ### Fixed
 
 - **The log no longer claims that a silent lamp "answers reads but not

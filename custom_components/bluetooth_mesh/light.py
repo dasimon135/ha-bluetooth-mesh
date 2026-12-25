@@ -35,8 +35,10 @@ from collections.abc import Callable
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_TEMP_KELVIN,
+    ATTR_TRANSITION,
     ColorMode,
     LightEntity,
+    LightEntityFeature,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -267,6 +269,10 @@ class MeshLight(LightEntity):
             mode = ColorMode.ONOFF
         self._attr_color_mode = mode
         self._attr_supported_color_modes = {mode}
+        # An on/off output has nothing to fade. Without the flag Home Assistant
+        # drops the parameter before it gets here.
+        if mode is not ColorMode.ONOFF:
+            self._attr_supported_features = LightEntityFeature.TRANSITION
 
         model = {
             ColorMode.COLOR_TEMP: "Light CTL",
@@ -644,6 +650,7 @@ class MeshLight(LightEntity):
         while it stays dark. Each attribute then settles on the node's Status
         reply, and falls back to its previous value when there is none.
         """
+        transition = kwargs.get(ATTR_TRANSITION)
         was_on = self._is_on
         previous_brightness = self._brightness
         previous_kelvin = self._color_temp_kelvin
@@ -668,6 +675,7 @@ class MeshLight(LightEntity):
             result = await self._coordinator.async_set_lightness(
                 self._lightness_unicast,
                 self._brightness_to_level(kwargs[ATTR_BRIGHTNESS]),
+                transition=transition,
             )
             self._note_answer("set_lightness", result is not None)
             if result is not None:  # the settled lightness the node reports
@@ -683,7 +691,7 @@ class MeshLight(LightEntity):
                 # Dedicated CTL Temperature element: sets ONLY temperature and
                 # does NOT switch the light on.
                 result = await self._coordinator.async_set_ctl_temperature(
-                    self._ctl_temp_unicast, mesh_kelvin
+                    self._ctl_temp_unicast, mesh_kelvin, transition=transition
                 )
                 self._note_answer("set_ctl_temperature", result is not None)
                 temp_only = True
@@ -694,7 +702,7 @@ class MeshLight(LightEntity):
                     self._brightness if self._brightness else HA_BRIGHTNESS_MAX
                 )
                 result = await self._coordinator.async_set_ctl(
-                    self._ctl_unicast, level, mesh_kelvin
+                    self._ctl_unicast, level, mesh_kelvin, transition=transition
                 )
                 self._note_answer("set_ctl", result is not None)
                 drove_lightness = True
@@ -708,7 +716,7 @@ class MeshLight(LightEntity):
             # Plain turn-on, or a temperature-only turn-on of a lamp that was
             # off: switch it on explicitly so the optimistic on-state is true.
             answer = await self._coordinator.async_set_onoff(
-                self._onoff_unicast, True
+                self._onoff_unicast, True, transition=transition
             )
             self._settle_onoff(answer, True, was_on)
         elif not lit:
@@ -724,7 +732,9 @@ class MeshLight(LightEntity):
         was_on = self._is_on
         self._is_on = False
         self._write_state()
-        answer = await self._coordinator.async_set_onoff(self._onoff_unicast, False)
+        answer = await self._coordinator.async_set_onoff(
+            self._onoff_unicast, False, transition=kwargs.get(ATTR_TRANSITION)
+        )
         self._settle_onoff(answer, False, was_on)
         self._write_state()
 
@@ -777,6 +787,10 @@ class MeshGroupLight(LightEntity):
             mode = ColorMode.ONOFF
         self._attr_color_mode = mode
         self._attr_supported_color_modes = {mode}
+        # An on/off output has nothing to fade. Without the flag Home Assistant
+        # drops the parameter before it gets here.
+        if mode is not ColorMode.ONOFF:
+            self._attr_supported_features = LightEntityFeature.TRANSITION
 
         devices = {frozenset(m.device_info["identifiers"]) for m in members}
         if len(devices) == 1:
@@ -874,7 +888,11 @@ class MeshGroupLight(LightEntity):
             # no OnOff of its own here, only the temperature.
             for member in self._members:
                 await member.async_turn_on(
-                    **{ATTR_COLOR_TEMP_KELVIN: kwargs[ATTR_COLOR_TEMP_KELVIN]}
+                    **{
+                        key: kwargs[key]
+                        for key in (ATTR_COLOR_TEMP_KELVIN, ATTR_TRANSITION)
+                        if key in kwargs
+                    }
                 )
 
     async def _switch_on(self, drives_brightness: bool, kwargs: dict) -> bool:
@@ -884,20 +902,27 @@ class MeshGroupLight(LightEntity):
         )
 
         address = self._group.address
+        transition = kwargs.get(ATTR_TRANSITION)
         if not drives_brightness:
-            if not await self._coordinator.async_set_group_onoff(address, True):
+            if not await self._coordinator.async_set_group_onoff(
+                address, True, transition=transition
+            ):
                 self._roll_back(snapshots)
                 return False
             return True
 
         switched_on = False
         if any(m.color_mode is ColorMode.ONOFF for m in self._members):
-            switched_on = await self._coordinator.async_set_group_onoff(address, True)
+            switched_on = await self._coordinator.async_set_group_onoff(
+                address, True, transition=transition
+            )
             if not switched_on:
                 self._roll_back(snapshots)
                 return False
         if not await self._coordinator.async_set_group_lightness(
-            address, MeshLight._brightness_to_level(kwargs[ATTR_BRIGHTNESS])
+            address,
+            MeshLight._brightness_to_level(kwargs[ATTR_BRIGHTNESS]),
+            transition=transition,
         ):
             # Nothing was dimmed; the OnOff that did leave still lit them all.
             self._roll_back(snapshots)
@@ -909,6 +934,6 @@ class MeshGroupLight(LightEntity):
     async def async_turn_off(self, **kwargs) -> None:
         snapshots = self._push_to_members(False, None)
         if not await self._coordinator.async_set_group_onoff(
-            self._group.address, False
+            self._group.address, False, transition=kwargs.get(ATTR_TRANSITION)
         ):
             self._roll_back(snapshots)

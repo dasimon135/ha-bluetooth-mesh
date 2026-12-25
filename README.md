@@ -61,6 +61,29 @@ hardware is tunable-white only, so colour is left unimplemented rather than
 shipped untested — contributions with colour hardware to validate against are
 welcome.
 
+### Transitions
+
+Every light that can dim accepts Home Assistant's `transition`, in seconds, when
+turning on, turning off, or changing brightness or colour temperature:
+
+```yaml
+action: light.turn_on
+target:
+  entity_id: light.living_room
+data:
+  brightness_pct: 10
+  transition: 10
+```
+
+The lamp does the fading itself, from a single command. The mesh stores the
+duration in steps that get coarser as it grows: 0.1 s up to 6.2 s, 1 s up to
+62 s, 10 s up to about 10 minutes, then 10 minutes. The value you ask for is
+rounded to the nearest step.
+
+This was checked on a Häfele Connect Mesh lamp. Fading a mesh group has only been
+tested in software so far, and a lamp whose firmware ignores the duration will
+simply change at once.
+
 ### State is read, not assumed
 
 A Bluetooth Mesh proxy starts every connection forwarding *nothing* inbound

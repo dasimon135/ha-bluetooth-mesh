@@ -147,6 +147,13 @@ def make_setup(tid: int = 0, fade: bool = False, range_status: int = 0x00):
     def responder(msg: ReceivedMessage) -> None:
         captured.append(msg)
         if msg.opcode in (OP_GENERIC_ONOFF_SET, OP_GENERIC_ONOFF_GET):
+            if fade and msg.opcode == OP_GENERIC_ONOFF_GET:
+                # Fading out: still lit, on its way to off.
+                device.send_access(
+                    msg.src,
+                    encode_opcode(OP_GENERIC_ONOFF_STATUS) + bytes([1, 0, 0x0A]),
+                )
+                return
             onoff = msg.params[0] if msg.opcode == OP_GENERIC_ONOFF_SET else 1
             device.send_access(
                 msg.src, encode_opcode(OP_GENERIC_ONOFF_STATUS) + bytes([onoff])
@@ -171,7 +178,8 @@ def make_setup(tid: int = 0, fade: bool = False, range_status: int = 0x00):
             device.send_access(  # report a fixed present lightness of 0x4000
                 msg.src,
                 encode_opcode(OP_LIGHT_LIGHTNESS_STATUS)
-                + (0x4000).to_bytes(2, "little"),
+                + (0x4000).to_bytes(2, "little")
+                + ((0x8000).to_bytes(2, "little") + bytes([0x0A]) if fade else b""),
             )
         elif msg.opcode == OP_LIGHT_CTL_TEMPERATURE_SET:
             temperature = msg.params[0:2]
@@ -1039,5 +1047,36 @@ async def test_a_late_subscribe_failure_marks_the_controller_failed():
         bearer.failure = RuntimeError("Insufficient authorization (8)")
         assert controller.failed is True
         assert isinstance(controller.failure, RuntimeError)
+    finally:
+        await controller.stop()
+
+
+# --------------------------------------------------------------- transitions
+
+
+async def test_every_set_carries_the_transition_and_returns_the_target():
+    """Mid-fade the lamp reports a passing value; the target is what counts."""
+    controller, _, captured = make_setup(fade=True)
+    await controller.start()
+    try:
+        await controller.set_onoff(UNICAST, True, transition=5)
+        assert await controller.set_lightness(UNICAST, 0.5, transition=5) == 0x8000
+        await controller.set_ctl(UNICAST, 0.5, 4000, transition=5)
+        await controller.set_ctl_temperature(UNICAST, 4000, transition=5)
+        await controller.set_group_onoff(0xC028, False, transition=5)
+        await controller.set_group_lightness(0xC028, 0.5, transition=5)
+    finally:
+        await controller.stop()
+
+    assert len(captured) == 6
+    assert all(msg.params[-2:] == bytes([0x32, 0x00]) for msg in captured)
+
+
+async def test_a_read_during_a_fade_returns_where_the_lamp_is_going():
+    controller, _, _ = make_setup(fade=True)
+    await controller.start()
+    try:
+        assert await controller.get_onoff(UNICAST) is False
+        assert await controller.get_lightness(UNICAST) == 0x8000
     finally:
         await controller.stop()

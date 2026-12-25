@@ -405,10 +405,11 @@ class MeshController:
             return None
 
     async def set_onoff(
-        self, unicast: int, on: bool, *, timeout: float = 5.0, retries: int = 1
+        self, unicast: int, on: bool, *, timeout: float = 5.0, retries: int = 1,
+        transition: float | None = None,
     ) -> bool | None:
         """Set Generic OnOff; return the settled state, or None on timeout."""
-        payload = generic_onoff_set(on, self._next_tid())
+        payload = generic_onoff_set(on, self._next_tid(), transition=transition)
         try:
             resp = await self._node.request(
                 unicast, payload, OP_GENERIC_ONOFF_STATUS,
@@ -423,7 +424,7 @@ class MeshController:
     async def get_onoff(
         self, unicast: int, *, timeout: float = 5.0
     ) -> bool | None:
-        """Read Generic OnOff; return the present state, or None on timeout."""
+        """Read Generic OnOff; return the settled state, or None on timeout."""
         try:
             resp = await self._node.request(
                 unicast, generic_onoff_get(), OP_GENERIC_ONOFF_STATUS,
@@ -432,12 +433,13 @@ class MeshController:
         except TimeoutError:
             logger.debug("get_onoff(%#06x) timed out", unicast)
             return None
-        return bool(parse_generic_onoff_status(_full_payload(resp)).present_onoff)
+        status = parse_generic_onoff_status(_full_payload(resp))
+        return bool(_settled(status.present_onoff, status.target_onoff))
 
     async def get_lightness(
         self, unicast: int, *, timeout: float = 5.0
     ) -> int | None:
-        """Read Light Lightness; return present lightness (0..0xFFFF) or None."""
+        """Read Light Lightness; return settled lightness (0..0xFFFF) or None."""
         try:
             resp = await self._node.request(
                 unicast, light_lightness_get(), OP_LIGHT_LIGHTNESS_STATUS,
@@ -446,15 +448,19 @@ class MeshController:
         except TimeoutError:
             logger.debug("get_lightness(%#06x) timed out", unicast)
             return None
-        return parse_light_lightness_status(_full_payload(resp)).present_lightness
+        status = parse_light_lightness_status(_full_payload(resp))
+        return _settled(status.present_lightness, status.target_lightness)
 
     async def set_lightness(
-        self, unicast: int, level_0_1: float, *, timeout: float = 5.0
+        self, unicast: int, level_0_1: float, *, timeout: float = 5.0,
+        transition: float | None = None,
     ) -> int | None:
         """Set Light Lightness from a 0..1 level; return settled lightness or None."""
         level = min(1.0, max(0.0, level_0_1))
         lightness = round(level * 0xFFFF)
-        payload = light_lightness_set(lightness, self._next_tid())
+        payload = light_lightness_set(
+            lightness, self._next_tid(), transition=transition
+        )
         try:
             resp = await self._node.request(
                 unicast, payload, OP_LIGHT_LIGHTNESS_STATUS, timeout=timeout
@@ -465,7 +471,9 @@ class MeshController:
         status = parse_light_lightness_status(_full_payload(resp))
         return _settled(status.present_lightness, status.target_lightness)
 
-    async def set_group_onoff(self, group_address: int, on: bool) -> None:
+    async def set_group_onoff(
+        self, group_address: int, on: bool, *, transition: float | None = None
+    ) -> None:
         """Set Generic OnOff on a mesh group address — fire-and-forget.
 
         Unacknowledged and unawaited: an acked Set to a group address gets a
@@ -475,11 +483,16 @@ class MeshController:
         :meth:`set_onoff` this returns nothing — the entities behind the group
         address stay on their own optimistic/read-back state.
         """
-        payload = generic_onoff_set(on, self._next_tid(), ack=False)
+        payload = generic_onoff_set(
+            on, self._next_tid(), ack=False, transition=transition
+        )
         self._node.send_access(group_address, payload)
         await self._pump.flush()
 
-    async def set_group_lightness(self, group_address: int, level_0_1: float) -> None:
+    async def set_group_lightness(
+        self, group_address: int, level_0_1: float, *,
+        transition: float | None = None,
+    ) -> None:
         """Set Light Lightness on a mesh group address — fire-and-forget.
 
         See :meth:`set_group_onoff` for why this is unacknowledged and returns
@@ -487,12 +500,15 @@ class MeshController:
         """
         level = min(1.0, max(0.0, level_0_1))
         lightness = round(level * 0xFFFF)
-        payload = light_lightness_set(lightness, self._next_tid(), ack=False)
+        payload = light_lightness_set(
+            lightness, self._next_tid(), ack=False, transition=transition
+        )
         self._node.send_access(group_address, payload)
         await self._pump.flush()
 
     async def set_ctl(
-        self, unicast: int, level_0_1: float, kelvin: int, *, timeout: float = 5.0
+        self, unicast: int, level_0_1: float, kelvin: int, *, timeout: float = 5.0,
+        transition: float | None = None,
     ) -> int | None:
         """Set Light CTL (lightness + temperature) in one message.
 
@@ -504,7 +520,9 @@ class MeshController:
         level = min(1.0, max(0.0, level_0_1))
         lightness = round(level * 0xFFFF)
         temperature = min(_CTL_TEMP_MAX, max(_CTL_TEMP_MIN, kelvin))
-        payload = light_ctl_set(lightness, temperature, 0, self._next_tid())
+        payload = light_ctl_set(
+            lightness, temperature, 0, self._next_tid(), transition=transition
+        )
         try:
             resp = await self._node.request(
                 unicast, payload, OP_LIGHT_CTL_STATUS, timeout=timeout
@@ -584,11 +602,14 @@ class MeshController:
         return status.range_min, status.range_max
 
     async def set_ctl_temperature(
-        self, unicast: int, kelvin: int, *, timeout: float = 5.0
+        self, unicast: int, kelvin: int, *, timeout: float = 5.0,
+        transition: float | None = None,
     ) -> int | None:
         """Set Light CTL Temperature only (Temperature Server); settled temp or None."""
         temperature = min(_CTL_TEMP_MAX, max(_CTL_TEMP_MIN, kelvin))
-        payload = light_ctl_temperature_set(temperature, 0, self._next_tid())
+        payload = light_ctl_temperature_set(
+            temperature, 0, self._next_tid(), transition=transition
+        )
         try:
             resp = await self._node.request(
                 unicast, payload, OP_LIGHT_CTL_TEMPERATURE_STATUS, timeout=timeout
