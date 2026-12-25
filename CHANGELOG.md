@@ -6,6 +6,15 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The log no longer claims that a silent lamp "answers reads but not
+  writes".** The integration had not checked that, and it was wrong when no
+  lamp answered at all
+  ([#61](https://github.com/dasimon135/ha-bluetooth-mesh/issues/61)). The
+  warning now says to check the lamp's power first, and to power-cycle it only
+  if other lamps respond.
+
 ## [0.12.0] — 2026-12-25
 
 Colour temperature for groups, a warning when the lamps stop listening, and
