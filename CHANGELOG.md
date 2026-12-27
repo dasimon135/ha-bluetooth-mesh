@@ -6,6 +6,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.1] — 2026-12-27
+
+Fixes only, one of them about keys appearing in the log. Entities, options and
+the way lamps are controlled stay as they are, and a normal export needs no
+action.
+
 ### Security
 
 - **A damaged key is no longer quoted in the error message.** When a key in
@@ -21,7 +27,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **An export with a key of the wrong length is refused when you import it.**
   It used to be accepted: a short network key left the proxy "unreachable"
   with no explanation, and a short application key failed on every command.
-  The same goes for an IV Index outside 32 bits.
+  The same goes for an IV Index outside 32 bits. The export you imported
+  earlier is checked too, each time Home Assistant starts: if one of its keys
+  is damaged, the integration stops loading and its card asks you to
+  reconfigure it with a fresh export.
 - A node whose address is not a valid element address is skipped like any
   other unreadable node, and a group whose address is not a group address is
   ignored.
@@ -37,6 +46,19 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is the limit of the mesh model, not what the lamp can do, and exposing it let
   automations ask for temperatures the lamp does not have. A lamp whose real
   range is wider than the default shows the narrower one.
+
+### Hardware validation
+
+Run on a real Home Assistant with one Häfele Connect Mesh lamp behind an
+ESPHome Bluetooth proxy: the stored export still loads, the lamp keeps the 2700
+to 5000 K range it reports, and on/off, brightness, colour temperature and a
+command with a `transition` work.
+
+Not checked on hardware, only by automated tests: a lamp that answers 800 to
+20000 K, which so far means Telink ones, a lamp that sends a malformed Status,
+and damaged exports. If you have a Telink lamp, its colour temperature slider
+should now stop at 2700 and 6500 K. If it does not, please say so in
+[#59](https://github.com/dasimon135/ha-bluetooth-mesh/issues/59).
 
 ## [0.13.0] — 2026-12-26
 
