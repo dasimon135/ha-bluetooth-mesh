@@ -75,6 +75,22 @@ _CTL_TEMP_MIN = 800
 _CTL_TEMP_MAX = 20000
 
 
+def _parsed(parse, resp: ReceivedMessage, unicast: int):
+    """``parse`` applied to a Status, or None when it does not fit the spec.
+
+    A Status of an unexpected length is no answer, not a broken link. Raised
+    out of a command, AccessError reached callers that treat any exception as a
+    dead connection: the Home Assistant coordinator drops the proxy link on one,
+    so every command to such a lamp cost the whole mesh a reconnect.
+    ``get_relay`` and ``get_composition`` already answered None here.
+    """
+    try:
+        return parse(_full_payload(resp))
+    except AccessError as exc:
+        logger.debug("unparseable status from %#06x: %s", unicast, exc)
+        return None
+
+
 def _full_payload(msg: ReceivedMessage) -> bytes:
     """Rebuild the on-air access payload the access.parse_* helpers expect."""
     return encode_opcode(msg.opcode) + msg.params
@@ -175,10 +191,16 @@ class MeshController:
 
     async def stop(self) -> None:
         """Stop the TX pump and the bearer (reverse of :meth:`start`)."""
+        # Release the node's reassembly timers before anything is awaited. An
+        # acknowledgment timer that fires while the pump or the bearer is still
+        # shutting down burns a SEQ on an ack nothing can carry, after the
+        # caller read the cursor it is about to persist. Closing only at the
+        # end left that window open for as long as the disconnect takes.
+        self._node.close()
         await self._pump.stop()
         await self._bearer.stop()
-        # Release the node's reassembly timers last: one could otherwise fire
-        # after the bearer is gone, burning a SEQ on an ack nothing can carry.
+        # And again once the bearer is gone: a segment it delivered while it
+        # was stopping re-armed a timer.
         self._node.close()
 
     def _on_message(self, msg_type: int, payload: bytes) -> None:
@@ -418,7 +440,9 @@ class MeshController:
         except TimeoutError:
             logger.debug("set_onoff(%#06x) timed out", unicast)
             return None
-        status = parse_generic_onoff_status(_full_payload(resp))
+        status = _parsed(parse_generic_onoff_status, resp, unicast)
+        if status is None:
+            return None
         return bool(_settled(status.present_onoff, status.target_onoff))
 
     async def get_onoff(
@@ -433,7 +457,9 @@ class MeshController:
         except TimeoutError:
             logger.debug("get_onoff(%#06x) timed out", unicast)
             return None
-        status = parse_generic_onoff_status(_full_payload(resp))
+        status = _parsed(parse_generic_onoff_status, resp, unicast)
+        if status is None:
+            return None
         return bool(_settled(status.present_onoff, status.target_onoff))
 
     async def get_lightness(
@@ -448,7 +474,9 @@ class MeshController:
         except TimeoutError:
             logger.debug("get_lightness(%#06x) timed out", unicast)
             return None
-        status = parse_light_lightness_status(_full_payload(resp))
+        status = _parsed(parse_light_lightness_status, resp, unicast)
+        if status is None:
+            return None
         return _settled(status.present_lightness, status.target_lightness)
 
     async def set_lightness(
@@ -468,7 +496,9 @@ class MeshController:
         except TimeoutError:
             logger.debug("set_lightness(%#06x) timed out", unicast)
             return None
-        status = parse_light_lightness_status(_full_payload(resp))
+        status = _parsed(parse_light_lightness_status, resp, unicast)
+        if status is None:
+            return None
         return _settled(status.present_lightness, status.target_lightness)
 
     async def set_group_onoff(
@@ -530,7 +560,9 @@ class MeshController:
         except TimeoutError:
             logger.debug("set_ctl(%#06x) timed out", unicast)
             return None
-        status = parse_light_ctl_status(_full_payload(resp))
+        status = _parsed(parse_light_ctl_status, resp, unicast)
+        if status is None:
+            return None
         return _settled(status.present_temperature, status.target_temperature)
 
     async def get_ctl_temperature(
@@ -551,7 +583,9 @@ class MeshController:
         except TimeoutError:
             logger.debug("get_ctl_temperature(%#06x) timed out", unicast)
             return None
-        status = parse_light_ctl_temperature_status(_full_payload(resp))
+        status = _parsed(parse_light_ctl_temperature_status, resp, unicast)
+        if status is None:
+            return None
         return _settled(status.present_temperature, status.target_temperature)
 
     async def get_ctl(
@@ -571,7 +605,9 @@ class MeshController:
         except TimeoutError:
             logger.debug("get_ctl(%#06x) timed out", unicast)
             return None
-        status = parse_light_ctl_status(_full_payload(resp))
+        status = _parsed(parse_light_ctl_status, resp, unicast)
+        if status is None:
+            return None
         return _settled(status.present_temperature, status.target_temperature)
 
     async def get_ctl_temperature_range(
@@ -592,7 +628,9 @@ class MeshController:
         except TimeoutError:
             logger.debug("get_ctl_temperature_range(%#06x) timed out", unicast)
             return None
-        status = parse_light_ctl_temperature_range_status(_full_payload(resp))
+        status = _parsed(parse_light_ctl_temperature_range_status, resp, unicast)
+        if status is None:
+            return None
         if status.status_code != 0x00:
             logger.debug(
                 "get_ctl_temperature_range(%#06x): status %#04x, no range",
@@ -617,5 +655,7 @@ class MeshController:
         except TimeoutError:
             logger.debug("set_ctl_temperature(%#06x) timed out", unicast)
             return None
-        status = parse_light_ctl_temperature_status(_full_payload(resp))
+        status = _parsed(parse_light_ctl_temperature_status, resp, unicast)
+        if status is None:
+            return None
         return _settled(status.present_temperature, status.target_temperature)

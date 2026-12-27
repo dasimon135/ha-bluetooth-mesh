@@ -25,6 +25,13 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A node whose address is not a valid element address is skipped like any
   other unreadable node, and a group whose address is not a group address is
   ignored.
+- **A lamp that answers with a malformed Status no longer costs a
+  reconnection.** A Status of an unexpected length was treated as a dead
+  link, so each command to that lamp dropped the connection to the proxy. It
+  now counts as no answer, like a lamp that stayed silent.
+- A pending acknowledgment could still be sent while the connection was
+  closing, after the sequence number had been saved. It is now cancelled
+  first.
 
 ## [0.13.0] — 2026-12-26
 
