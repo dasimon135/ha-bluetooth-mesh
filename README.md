@@ -80,9 +80,8 @@ duration in steps that get coarser as it grows: 0.1 s up to 6.2 s, 1 s up to
 62 s, 10 s up to about 10 minutes, then 10 minutes. The value you ask for is
 rounded to the nearest step.
 
-This was checked on a Häfele Connect Mesh lamp. Fading a mesh group has only been
-tested in software so far, and a lamp whose firmware ignores the duration will
-simply change at once.
+This was checked on Häfele Connect Mesh lamps, one lamp and a group of two. A lamp
+whose firmware ignores the duration will simply change at once.
 
 ### State is read, not assumed
 

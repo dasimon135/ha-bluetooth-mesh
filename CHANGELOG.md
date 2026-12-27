@@ -96,9 +96,14 @@ Bluetooth proxy: fades of brightness, of colour temperature, of both together,
 off and on. All were visibly gradual, and the lamp came back at its previous
 brightness.
 
-Not checked on hardware: fading a mesh group, which only automated tests cover,
-and lamps of other brands. A lamp whose firmware ignores the duration will
-change at once. If yours does, or if a group fades oddly, please
+Fading a mesh group was confirmed after the release, by the owner of two Häfele
+Loox tunable-white strips in one group: brightness and colour temperature both
+fade gradually, separately or together
+([#54](https://github.com/dasimon135/ha-bluetooth-mesh/pull/54)).
+
+Not checked on hardware: lamps of other brands. A lamp whose firmware ignores
+the duration will change at once. If yours does, or if a group fades oddly,
+please
 [open an issue](https://github.com/dasimon135/ha-bluetooth-mesh/issues).
 
 ## [0.12.0] — 2026-12-25
