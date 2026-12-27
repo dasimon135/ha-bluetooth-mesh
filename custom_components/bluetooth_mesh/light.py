@@ -70,6 +70,10 @@ DEFAULT_MAX_KELVIN = 6500
 # not a range the lamp tracks, so it counts as no answer (#59).
 FULL_MODEL_RANGE = (800, 20000)
 
+# Refreshes on which a silent lamp is asked again for its lightness range. One
+# lost message must not leave it on the wrong scale until the next restart.
+LIGHTNESS_RANGE_TRIES = 3
+
 # Known company identifiers → friendly manufacturer names. Unknown CIDs fall
 # back to the raw hex (see ``_manufacturer``).
 _KNOWN_CIDS = {
@@ -337,6 +341,11 @@ class MeshLight(LightEntity):
         # by the lamp's own the first time it answers. Asked once: it is a
         # property of the device, not a state.
         self._range_read = False
+        # The lightness this lamp calls full. LEDVANCE filament lamps count
+        # 1..50: on the 16-bit scale every brightness sent was full, and the 50
+        # read back was shown as 0.
+        self.lightness_max = MESH_LEVEL_MAX
+        self._lightness_range_tries = LIGHTNESS_RANGE_TRIES
         self._refresh_task: asyncio.Task | None = None
         # Group entities over this output, re-rendered whenever it changes.
         self._state_listeners: list[Callable[[], None]] = []
@@ -431,6 +440,10 @@ class MeshLight(LightEntity):
         if on is None:
             return
         self._is_on = on
+        # Asked of an off lamp too: the next command may be the brightness that
+        # switches it on.
+        if self._attr_color_mode is not ColorMode.ONOFF:
+            await self._refresh_lightness_range()
         # An off lamp reports lightness 0, which is not a brightness worth
         # showing — HA wants no brightness at all while off.
         if on and self._attr_color_mode is not ColorMode.ONOFF:
@@ -440,6 +453,32 @@ class MeshLight(LightEntity):
         if self._attr_color_mode is ColorMode.COLOR_TEMP:
             await self._refresh_ctl()
         self._write_state()
+
+    async def async_learn_lightness_range(self) -> None:
+        """Ask for the lightness range ahead of a brightness, if still unknown.
+
+        A lamp without power when Home Assistant started was never asked, and
+        nothing tells us when it comes back: its first brightness would go out
+        on the full scale. Generic OnOff goes first because a lamp that is
+        still unpowered must not use up the tries meant for one that answers
+        everything but this.
+        """
+        if not self._lightness_range_tries:
+            return
+        if await self._coordinator.async_get_onoff(self._onoff_unicast) is not None:
+            await self._refresh_lightness_range()
+
+    async def _refresh_lightness_range(self) -> None:
+        """Learn the lamp's lightness scale; without an answer, keep the full one."""
+        if not self._lightness_range_tries:
+            return
+        self._lightness_range_tries -= 1
+        lightness_range = await self._coordinator.async_get_lightness_range(
+            self._lightness_unicast
+        )
+        if lightness_range is not None:
+            self._lightness_range_tries = 0
+            self.lightness_max = lightness_range[1]
 
     async def _refresh_ctl(self) -> None:
         """Read the lamp's colour temperature, and once, the range it works in.
@@ -502,15 +541,17 @@ class MeshLight(LightEntity):
 
     # ---------------------------------------------------------------- helpers
 
-    @staticmethod
-    def _brightness_to_level(brightness: int) -> float:
-        """HA brightness (0..255) → mesh level fraction (0..1)."""
-        return brightness / HA_BRIGHTNESS_MAX
+    def brightness_to_level(self, brightness: int) -> float:
+        """HA brightness (0..255) → fraction (0..1) of the 16-bit mesh scale."""
+        level = brightness / HA_BRIGHTNESS_MAX * self.lightness_max
+        # On a short scale the lowest brightnesses round to 0, which is off.
+        return (max(level, 1) if brightness else 0) / MESH_LEVEL_MAX
 
-    @staticmethod
-    def _level_to_brightness(level: int) -> int:
-        """Mesh lightness (0..65535) → HA brightness (0..255)."""
-        return round(level / MESH_LEVEL_MAX * HA_BRIGHTNESS_MAX)
+    def _level_to_brightness(self, level: int) -> int:
+        """Mesh lightness (0..lightness_max) → HA brightness (0..255)."""
+        return min(
+            HA_BRIGHTNESS_MAX, round(level / self.lightness_max * HA_BRIGHTNESS_MAX)
+        )
 
     def _mesh_kelvin(self, kelvin: int) -> int:
         """HA color temperature → the value this lamp's CTL server expects.
@@ -666,6 +707,12 @@ class MeshLight(LightEntity):
             self._color_temp_kelvin = kwargs[ATTR_COLOR_TEMP_KELVIN]
         self._write_state()
 
+        if ATTR_BRIGHTNESS in kwargs or (
+            # Light CTL Set carries a lightness too.
+            ATTR_COLOR_TEMP_KELVIN in kwargs and self._ctl_temp_unicast is None
+        ):
+            await self.async_learn_lightness_range()
+
         # Track whether any command drives lightness > 0 (which itself lights the
         # lamp) versus a temperature-only change (which does not).
         drove_lightness = False
@@ -677,7 +724,7 @@ class MeshLight(LightEntity):
         if ATTR_BRIGHTNESS in kwargs:
             result = await self._coordinator.async_set_lightness(
                 self._lightness_unicast,
-                self._brightness_to_level(kwargs[ATTR_BRIGHTNESS]),
+                self.brightness_to_level(kwargs[ATTR_BRIGHTNESS]),
                 transition=transition,
             )
             self._note_answer("set_lightness", result is not None)
@@ -701,7 +748,7 @@ class MeshLight(LightEntity):
             else:
                 # No temperature element: Light CTL Set carries a lightness (the
                 # last known, else full), so it also lights the lamp.
-                level = self._brightness_to_level(
+                level = self.brightness_to_level(
                     self._brightness if self._brightness else HA_BRIGHTNESS_MAX
                 )
                 result = await self._coordinator.async_set_ctl(
@@ -906,6 +953,24 @@ class MeshGroupLight(LightEntity):
 
         address = self._group.address
         transition = kwargs.get(ATTR_TRANSITION)
+        dimmers = [m for m in self._members if m.color_mode is not ColorMode.ONOFF]
+        if drives_brightness:
+            for member in dimmers:
+                await member.async_learn_lightness_range()
+        if drives_brightness and len({m.lightness_max for m in dimmers}) > 1:
+            # One lightness on the wire is not the same brightness for lamps
+            # that count on different scales, so each is asked in its own.
+            self._roll_back(snapshots)
+            for member in self._members:
+                await member.async_turn_on(
+                    **{
+                        key: kwargs[key]
+                        for key in (ATTR_BRIGHTNESS, ATTR_TRANSITION)
+                        if key in kwargs
+                        and (key != ATTR_BRIGHTNESS or member in dimmers)
+                    }
+                )
+            return any(m.is_on for m in self._members)
         if not drives_brightness:
             if not await self._coordinator.async_set_group_onoff(
                 address, True, transition=transition
@@ -924,7 +989,7 @@ class MeshGroupLight(LightEntity):
                 return False
         if not await self._coordinator.async_set_group_lightness(
             address,
-            MeshLight._brightness_to_level(kwargs[ATTR_BRIGHTNESS]),
+            dimmers[0].brightness_to_level(kwargs[ATTR_BRIGHTNESS]),
             transition=transition,
         ):
             # Nothing was dimmed; the OnOff that did leave still lit them all.

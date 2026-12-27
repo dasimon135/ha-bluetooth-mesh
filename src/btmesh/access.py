@@ -31,6 +31,8 @@ __all__ = [
     "OP_LIGHT_LIGHTNESS_SET",
     "OP_LIGHT_LIGHTNESS_SET_UNACK",
     "OP_LIGHT_LIGHTNESS_STATUS",
+    "OP_LIGHT_LIGHTNESS_RANGE_GET",
+    "OP_LIGHT_LIGHTNESS_RANGE_STATUS",
     "OP_LIGHT_CTL_GET",
     "OP_LIGHT_CTL_SET",
     "OP_LIGHT_CTL_SET_UNACK",
@@ -68,6 +70,7 @@ __all__ = [
     "LightCtlStatus",
     "LightCtlTemperatureStatus",
     "LightCtlTemperatureRangeStatus",
+    "LightLightnessRangeStatus",
     "CompositionElement",
     "CompositionData",
     # Codec
@@ -92,6 +95,7 @@ __all__ = [
     "light_ctl_set",
     "light_ctl_temperature_get",
     "light_ctl_temperature_range_get",
+    "light_lightness_range_get",
     "light_ctl_temperature_set",
     # Decoders
     "parse_config_appkey_status",
@@ -101,6 +105,7 @@ __all__ = [
     "parse_light_ctl_status",
     "parse_light_ctl_temperature_status",
     "parse_light_ctl_temperature_range_status",
+    "parse_light_lightness_range_status",
     "parse_composition_data_status",
     "RelayStatus",
     "config_relay_get",
@@ -126,6 +131,8 @@ OP_LIGHT_LIGHTNESS_GET = 0x824B
 OP_LIGHT_LIGHTNESS_SET = 0x824C
 OP_LIGHT_LIGHTNESS_SET_UNACK = 0x824D
 OP_LIGHT_LIGHTNESS_STATUS = 0x824E
+OP_LIGHT_LIGHTNESS_RANGE_GET = 0x8257
+OP_LIGHT_LIGHTNESS_RANGE_STATUS = 0x8258
 # Light CTL (color temperature) model opcodes (Mesh Model spec §7.1). Verified
 # against the Nordic nRF5-SDK-for-Mesh header
 # ``models/model_spec/light_ctl/include/light_ctl_messages.h``
@@ -264,6 +271,18 @@ class LightCtlTemperatureRangeStatus(NamedTuple):
     ``status_code`` is 0x00 on success. Anything else means the node has no
     valid range to report, and the accompanying min/max carry nothing — a
     caller must fall back rather than believe them.
+    """
+
+    status_code: int
+    range_min: int
+    range_max: int
+
+
+class LightLightnessRangeStatus(NamedTuple):
+    """Light Lightness Range Status (opcode 0x8258).
+
+    As for :class:`LightCtlTemperatureRangeStatus`, a ``status_code`` other
+    than 0x00 means the accompanying min/max carry nothing.
     """
 
     status_code: int
@@ -591,6 +610,15 @@ def light_lightness_get() -> bytes:
     return encode_opcode(OP_LIGHT_LIGHTNESS_GET)
 
 
+def light_lightness_range_get() -> bytes:
+    """Light Lightness Range Get (opcode 0x8257, no params).
+
+    The lightness values the lamp actually works in, as opposed to the full
+    1..65535 the model allows.
+    """
+    return encode_opcode(OP_LIGHT_LIGHTNESS_RANGE_GET)
+
+
 def light_lightness_set(
     lightness: int, tid: int, *, ack: bool = True, transition: float | None = None
 ) -> bytes:
@@ -795,6 +823,20 @@ def parse_light_ctl_status(payload: bytes) -> LightCtlStatus:
         target_lightness=int.from_bytes(params[4:6], "little"),
         target_temperature=int.from_bytes(params[6:8], "little"),
         remaining_time=params[8],
+    )
+
+
+def parse_light_lightness_range_status(payload: bytes) -> LightLightnessRangeStatus:
+    """Parse a Light Lightness Range Status: status code, minimum, maximum.
+
+    A non-zero status code is handed back rather than raised on, as in
+    :func:`parse_light_ctl_temperature_range_status`.
+    """
+    params = _expect_params(payload, OP_LIGHT_LIGHTNESS_RANGE_STATUS, (5,))
+    return LightLightnessRangeStatus(
+        status_code=params[0],
+        range_min=int.from_bytes(params[1:3], "little"),
+        range_max=int.from_bytes(params[3:5], "little"),
     )
 
 

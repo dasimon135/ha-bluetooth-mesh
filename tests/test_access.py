@@ -523,6 +523,20 @@ def test_parse_light_ctl_temperature_range_status_rejects_a_wrong_length():
         parse_light_ctl_temperature_range_status(bytes.fromhex("8263" "00" "2003"))
 
 
+def test_light_lightness_range_get_and_status():
+    """A lamp counting 1..50: the answer that says a full-scale Set is wrong."""
+    from btmesh.access import (
+        light_lightness_range_get,
+        parse_light_lightness_range_status,
+    )
+
+    assert light_lightness_range_get() == bytes.fromhex("8257")
+    s = parse_light_lightness_range_status(bytes.fromhex("8258" "00" "0100" "3200"))
+    assert s == (0x00, 1, 50)
+    with pytest.raises(AccessError):
+        parse_light_lightness_range_status(bytes.fromhex("8258" "00" "0100"))
+
+
 @pytest.mark.parametrize(
     ("seconds", "expected"),
     [

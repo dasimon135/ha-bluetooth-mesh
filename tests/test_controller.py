@@ -32,6 +32,8 @@ from btmesh.access import (
     OP_LIGHT_CTL_TEMPERATURE_SET,
     OP_LIGHT_CTL_TEMPERATURE_STATUS,
     OP_LIGHT_LIGHTNESS_GET,
+    OP_LIGHT_LIGHTNESS_RANGE_GET,
+    OP_LIGHT_LIGHTNESS_RANGE_STATUS,
     OP_LIGHT_LIGHTNESS_SET,
     OP_LIGHT_LIGHTNESS_SET_UNACK,
     OP_LIGHT_LIGHTNESS_STATUS,
@@ -116,7 +118,12 @@ class FakeBearer:
         self.on_message(msg_type, pdu)
 
 
-def make_setup(tid: int = 0, fade: bool = False, range_status: int = 0x00):
+def make_setup(
+    tid: int = 0,
+    fade: bool = False,
+    range_status: int = 0x00,
+    lightness_range: tuple[int, int] = (1, 50),
+):
     """Build a started controller wired to a device node through a FakeBearer.
 
     Returns ``(controller, bearer, captured)`` where ``captured`` is the list of
@@ -224,6 +231,14 @@ def make_setup(tid: int = 0, fade: bool = False, range_status: int = 0x00):
                     + (4000).to_bytes(2, "little")
                     + delta_uv,
                 )
+        elif msg.opcode == OP_LIGHT_LIGHTNESS_RANGE_GET:
+            device.send_access(
+                msg.src,
+                encode_opcode(OP_LIGHT_LIGHTNESS_RANGE_STATUS)
+                + bytes([range_status])
+                + lightness_range[0].to_bytes(2, "little")
+                + lightness_range[1].to_bytes(2, "little"),
+            )
         elif msg.opcode == OP_LIGHT_CTL_TEMPERATURE_RANGE_GET:
             device.send_access(
                 msg.src,
@@ -1016,6 +1031,26 @@ async def test_a_failed_range_status_reads_as_no_answer():
     assert result is None
 
 
+@pytest.mark.parametrize(
+    ("setup", "expected"),
+    [
+        ({}, (1, 50)),
+        ({"range_status": 0x01}, None),
+        ({"lightness_range": (0, 0)}, None),  # would scale every brightness to 0
+        ({"lightness_range": (50, 1)}, None),
+    ],
+)
+async def test_get_lightness_range_returns_only_a_usable_range(setup, expected):
+    controller, _, captured = make_setup(**setup)
+    await controller.start()
+    try:
+        result = await controller.get_lightness_range(UNICAST)
+    finally:
+        await controller.stop()
+    assert result == expected
+    assert captured[-1].opcode == OP_LIGHT_LIGHTNESS_RANGE_GET
+
+
 async def test_get_ctl_returns_the_temperature_for_a_node_without_a_temp_element():
     """The fallback: Light CTL Status carries temperature alongside lightness.
 
@@ -1099,6 +1134,7 @@ _ODD_STATUS_FOR = {
     OP_LIGHT_CTL_TEMPERATURE_SET: (OP_LIGHT_CTL_TEMPERATURE_STATUS, 3),
     OP_LIGHT_CTL_TEMPERATURE_GET: (OP_LIGHT_CTL_TEMPERATURE_STATUS, 3),
     OP_LIGHT_CTL_TEMPERATURE_RANGE_GET: (OP_LIGHT_CTL_TEMPERATURE_RANGE_STATUS, 3),
+    OP_LIGHT_LIGHTNESS_RANGE_GET: (OP_LIGHT_LIGHTNESS_RANGE_STATUS, 3),
 }
 
 _ACKNOWLEDGED_COMMANDS = {
@@ -1110,6 +1146,7 @@ _ACKNOWLEDGED_COMMANDS = {
     "get_ctl_temperature": lambda c: c.get_ctl_temperature(UNICAST),
     "get_ctl": lambda c: c.get_ctl(UNICAST),
     "get_ctl_temperature_range": lambda c: c.get_ctl_temperature_range(UNICAST),
+    "get_lightness_range": lambda c: c.get_lightness_range(UNICAST),
     "set_ctl_temperature": lambda c: c.set_ctl_temperature(UNICAST, 4000),
 }
 

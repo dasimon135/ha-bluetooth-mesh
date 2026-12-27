@@ -1345,6 +1345,14 @@ class MeshCoordinator:
             lambda c: c.get_lightness(unicast, timeout=STATUS_TIMEOUT)
         )
 
+    async def async_get_lightness_range(
+        self, unicast: int
+    ) -> tuple[int, int] | None:
+        """Read the lamp's own lightness limits; None if it reports none."""
+        return await self._run_connected(
+            lambda c: c.get_lightness_range(unicast, timeout=STATUS_TIMEOUT)
+        )
+
     async def async_get_ctl_temperature(self, unicast: int) -> int | None:
         """Read the settled Light CTL temperature (Kelvin) from ``unicast``."""
         return await self._run_connected(
