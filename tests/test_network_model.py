@@ -521,3 +521,129 @@ def test_iv_index_rejects_nonsense():
     data["ivIndex"] = "not-hex-zz"
     with pytest.raises(NetworkModelError):
         Network.from_connect(data)
+
+
+# ------------------------------------------------- keys never reach a message
+
+# Synthetic, like every key in this file.
+_SECRET = "7dd7364cd842ad18c17c2b820c84c3d6"
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda key: key[:-1],  # one character lost in the paste
+        lambda key: key[:10] + "z" + key[11:],  # one character mangled
+    ],
+)
+def test_a_damaged_net_key_is_not_echoed_in_the_error(damage):
+    """The parser's message is shown in the form, on the card and in the log.
+
+    It used to quote the value it could not decode. For a key one character
+    short that is the whole key but one character, in a log file people attach
+    to issues.
+    """
+    doc = _connect_doc([_GOOD_NODE])
+    doc["netKeys"][0]["key"] = damage(_SECRET)
+
+    with pytest.raises(NetworkModelError) as raised:
+        Network.from_connect(doc)
+
+    message = str(raised.value)
+    assert _SECRET[:8] not in message
+    assert _SECRET[-8:] not in message
+    assert "netKeys[0].key" in message
+
+
+def test_a_damaged_app_key_is_not_echoed_in_the_error():
+    doc = _connect_doc([_GOOD_NODE])
+    doc["appKeys"][0]["key"] = _SECRET[:-1]
+
+    with pytest.raises(NetworkModelError) as raised:
+        Network.from_connect(doc)
+
+    assert _SECRET[:8] not in str(raised.value)
+
+
+def test_a_damaged_device_key_is_not_echoed_in_the_log(caplog):
+    """A node with a bad deviceKey is skipped, and the reason is logged."""
+    broken = dict(_GOOD_NODE, UUID="n2", deviceKey=_SECRET[:-1])
+
+    with caplog.at_level("WARNING"):
+        network = Network.from_connect(_connect_doc([_GOOD_NODE, broken]))
+
+    assert len(network.nodes) == 1
+    assert "n2" in caplog.text
+    assert _SECRET[:8] not in caplog.text
+
+
+# ------------------------------------------------------ lengths and ranges
+
+
+@pytest.mark.parametrize("length", [8, 15, 17, 32])
+def test_a_net_key_of_the_wrong_length_is_refused(length):
+    """k2 and k3 take any length, so a short key used to import "fine".
+
+    The Network ID derived from it matched nothing on air, and the only sign
+    was a proxy that never became reachable.
+    """
+    doc = _connect_doc([_GOOD_NODE])
+    doc["netKeys"][0]["key"] = "ab" * length
+
+    with pytest.raises(NetworkModelError, match="16 bytes"):
+        Network.from_connect(doc)
+
+
+def test_an_app_key_of_the_wrong_length_is_refused():
+    """It used to import, then raise ValueError on every command."""
+    doc = _connect_doc([_GOOD_NODE])
+    doc["appKeys"].append({"key": "ab" * 8, "index": 1})
+
+    with pytest.raises(NetworkModelError, match=r"appKeys\[1\]\.key"):
+        Network.from_connect(doc)
+
+
+@pytest.mark.parametrize("iv_index", [-1, 0x1_0000_0000, "1ffffffff"])
+def test_an_iv_index_outside_32_bits_is_refused(iv_index):
+    """A negative one used to import, then overflow when the nonce was built."""
+    doc = _connect_doc([_GOOD_NODE])
+    doc["ivIndex"] = iv_index
+
+    with pytest.raises(NetworkModelError, match="ivIndex"):
+        Network.from_connect(doc)
+
+
+def test_the_largest_iv_index_is_accepted():
+    doc = _connect_doc([_GOOD_NODE])
+    doc["ivIndex"] = 0xFFFF_FFFF
+
+    assert Network.from_connect(doc).iv_index == 0xFFFF_FFFF
+
+
+@pytest.mark.parametrize(
+    ("base", "index"),
+    [("0000", 0), ("7FFF", 1), ("8000", 0), ("12345", 0), ("000C", -13)],
+)
+def test_a_node_with_an_element_outside_the_unicast_range_is_skipped(base, index):
+    """Element address = base + index, and must itself be a unicast address."""
+    odd = dict(
+        _GOOD_NODE,
+        UUID="odd",
+        unicastAddress=base,
+        elements=[{"index": index, "models": [{"modelId": "1000", "bind": [0]}]}],
+    )
+
+    network = Network.from_connect(_connect_doc([_GOOD_NODE, odd]))
+
+    assert [node.uuid for node in network.nodes] == ["n1"]
+
+
+@pytest.mark.parametrize("address", [0, 0x000C, 0x7FFF, 0x1_C000, -1])
+def test_a_group_whose_address_is_not_a_group_address_is_skipped(address):
+    doc = _connect_doc([_GOOD_NODE])
+    doc["tos_groups"] = [
+        {"id": "A", "type": "room", "name": "Odd", "multicastAddress": address},
+        {"id": "B", "type": "room", "name": "Diele", "multicastAddress": 0xC01F},
+    ]
+
+    assert [g.name for g in Network.from_connect(doc).groups] == ["Diele"]

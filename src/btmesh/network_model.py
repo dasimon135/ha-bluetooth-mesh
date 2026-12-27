@@ -44,6 +44,14 @@ __all__ = [
 # and everything from 0x8000 up is a group or virtual address.
 UNICAST_MIN = 0x0001
 UNICAST_MAX = 0x7FFF
+# Group and virtual addresses share the upper half of the 16-bit space
+# (spec §3.4.2): virtual from 0x8000, group from 0xC000 up to all-nodes 0xFFFF.
+MULTICAST_MIN = 0x8000
+MULTICAST_MAX = 0xFFFF
+
+# NetKey and AppKey are AES-128 keys (spec §3.8.6).
+KEY_LENGTH = 16
+IV_INDEX_MAX = 0xFFFFFFFF
 
 
 logger = logging.getLogger(__name__)
@@ -303,8 +311,8 @@ class Network:
         net_key_entry = _first(data, "netKeys")
         app_key_entry = _first(data, "appKeys")
 
-        net_key = _hex_bytes(net_key_entry, "key", "netKeys[0].key")
-        app_key = _hex_bytes(app_key_entry, "key", "appKeys[0].key")
+        net_key = _key_bytes(net_key_entry, "key", "netKeys[0].key")
+        app_key = _key_bytes(app_key_entry, "key", "appKeys[0].key")
         app_keys = _parse_app_keys(data["appKeys"])
 
         raw_nodes = data.get("nodes")
@@ -347,7 +355,7 @@ class Network:
             net_key_index=_as_int(net_key_entry.get("index", 0), "netKeys[0].index"),
             app_key=app_key,
             app_key_index=_as_int(app_key_entry.get("index", 0), "appKeys[0].index"),
-            iv_index=_int_or_hex(data.get("ivIndex", 0), "ivIndex"),
+            iv_index=_iv_index(data.get("ivIndex", 0)),
             nodes=tuple(nodes),
             app_keys=app_keys,
             groups=_parse_groups(data.get("tos_groups", [])),
@@ -388,7 +396,7 @@ def _parse_app_keys(entries: list) -> tuple[AppKey, ...]:
         keys.append(
             AppKey(
                 index=_as_int(entry.get("index", 0), f"appKeys[{position}].index"),
-                key=_hex_bytes(entry, "key", f"appKeys[{position}].key"),
+                key=_key_bytes(entry, "key", f"appKeys[{position}].key"),
                 name=str(entry.get("name", "")),
             )
         )
@@ -417,6 +425,11 @@ def _parse_groups(entries: object) -> tuple[Group, ...]:
             continue
         if isinstance(address, bool) or not isinstance(address, int):
             continue
+        # A message to anything else would not be a group message at all: a
+        # unicast here would address one element, and a value past 16 bits
+        # cannot be put in a network PDU.
+        if not MULTICAST_MIN <= address <= MULTICAST_MAX:
+            continue
         groups.append(
             Group(
                 id=str(entry.get("id", "")),
@@ -429,14 +442,42 @@ def _parse_groups(entries: object) -> tuple[Group, ...]:
 
 
 def _hex_bytes(entry: dict, key: str, label: str) -> bytes:
-    """Decode a required hex-string field into bytes."""
+    """Decode a required hex-string field into bytes.
+
+    Every field read through here is key material, so the message never quotes
+    the value. It is shown in the config flow, on the integration card and in
+    the log, and a key that is one character short is the whole key but one
+    character. The length is enough to recognise a truncated paste.
+    """
     value = entry.get(key)
     if not isinstance(value, str):
         raise NetworkModelError(f"missing or non-string '{label}'")
     try:
         return bytes.fromhex(value)
-    except ValueError as exc:
-        raise NetworkModelError(f"'{label}' is not valid hex: {value!r}") from exc
+    except ValueError:
+        # No ``from exc``: bytes.fromhex names the position of the bad
+        # character, which is harmless, but nothing here should depend on what
+        # a future Python decides to put in that message.
+        raise NetworkModelError(
+            f"'{label}' is not valid hex ({len(value)} characters, value withheld)"
+        ) from None
+
+
+def _key_bytes(entry: dict, key: str, label: str) -> bytes:
+    """Decode a NetKey or AppKey, which is 16 bytes or not a key.
+
+    The length has to be checked here because nothing downstream does: k2 and
+    k3 take the NetKey as a CMAC *message*, of any length, so a short one
+    derived a Network ID that matched nothing on air and the only symptom was a
+    proxy that never became reachable. A short AppKey raised ValueError on
+    every command instead.
+    """
+    value = _hex_bytes(entry, key, label)
+    if len(value) != KEY_LENGTH:
+        raise NetworkModelError(
+            f"'{label}' must be {KEY_LENGTH} bytes, got {len(value)}"
+        )
+    return value
 
 
 def _as_int(value: object, label: str) -> int:
@@ -468,6 +509,30 @@ def _int_or_hex(value: object, label: str) -> int:
     if isinstance(value, str):
         return _hex_int(value, label)
     return _as_int(value, label)
+
+
+def _iv_index(value: object) -> int:
+    """The IV Index, a 32-bit unsigned value (spec §3.8.4).
+
+    Out of range it used to import, then raise OverflowError when the first
+    nonce was built.
+    """
+    iv_index = _int_or_hex(value, "ivIndex")
+    if not 0 <= iv_index <= IV_INDEX_MAX:
+        raise NetworkModelError(
+            f"'ivIndex' must be between 0 and {IV_INDEX_MAX:#x}, got {iv_index:#x}"
+        )
+    return iv_index
+
+
+def _unicast(address: int, label: str) -> int:
+    """``address`` if it can belong to an element, else a parse error."""
+    if not UNICAST_MIN <= address <= UNICAST_MAX:
+        raise NetworkModelError(
+            f"'{label}' {address:#06x} is not a unicast address "
+            f"({UNICAST_MIN:#06x}..{UNICAST_MAX:#06x})"
+        )
+    return address
 
 
 def _node_name(node: dict) -> str:
@@ -542,7 +607,7 @@ def _parse_element(
     models = raw.get("models", [])
     if not isinstance(models, list):
         raise NetworkModelError(f"element 'models' must be a list, got {models!r}")
-    unicast = base_unicast + index
+    unicast = _unicast(base_unicast + index, "elements[] address")
     return Element(
         index=index,
         unicast=unicast,
@@ -555,7 +620,10 @@ def _parse_node(raw: dict) -> Node:
     """Parse one ``nodes[]`` entry into a :class:`Node`."""
     if not isinstance(raw, dict):
         raise NetworkModelError("node entry is not an object")
-    base_unicast = _hex_int(raw.get("unicastAddress"), "nodes[].unicastAddress")
+    base_unicast = _unicast(
+        _hex_int(raw.get("unicastAddress"), "nodes[].unicastAddress"),
+        "nodes[].unicastAddress",
+    )
     device_key = _hex_bytes(raw, "deviceKey", "nodes[].deviceKey")
     cid = _hex_int(raw.get("cid"), "nodes[].cid")
     raw_elements = raw.get("elements", [])

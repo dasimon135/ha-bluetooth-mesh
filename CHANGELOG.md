@@ -6,6 +6,33 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- **A damaged key is no longer quoted in the error message.** When a key in
+  the export could not be decoded, the message repeated it. That message is
+  shown in the setup form and on the integration card, and written to the log.
+  For a key that lost one character in the paste, that was the whole key but
+  one character. The message now gives the field and the length only. If you
+  attached a log with such an error to an issue, treat that network's key as
+  disclosed.
+
+### Fixed
+
+- **An export with a key of the wrong length is refused when you import it.**
+  It used to be accepted: a short network key left the proxy "unreachable"
+  with no explanation, and a short application key failed on every command.
+  The same goes for an IV Index outside 32 bits.
+- A node whose address is not a valid element address is skipped like any
+  other unreadable node, and a group whose address is not a group address is
+  ignored.
+- **A lamp that answers with a malformed Status no longer costs a
+  reconnection.** A Status of an unexpected length was treated as a dead
+  link, so each command to that lamp dropped the connection to the proxy. It
+  now counts as no answer, like a lamp that stayed silent.
+- A pending acknowledgment could still be sent while the connection was
+  closing, after the sequence number had been saved. It is now cancelled
+  first.
+
 ## [0.13.0] — 2026-12-26
 
 Lights can now fade, using Home Assistant's own `transition`. Entities, options

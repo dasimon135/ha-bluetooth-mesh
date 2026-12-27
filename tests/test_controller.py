@@ -15,6 +15,8 @@ fixture via :meth:`Network.from_connect_file`.
 import asyncio
 import os
 
+import pytest
+
 from btmesh import node as node_module
 from btmesh.access import (
     OP_GENERIC_ONOFF_GET,
@@ -1080,3 +1082,60 @@ async def test_a_read_during_a_fade_returns_where_the_lamp_is_going():
         assert await controller.get_lightness(UNICAST) == 0x8000
     finally:
         await controller.stop()
+
+
+# ------------------------------------------------ a Status we cannot parse
+
+# What each acknowledged command is answered with, and a parameter length its
+# parser refuses: two bytes for OnOff (one, or three mid-transition), three for
+# the others (short of a complete Lightness, CTL or range Status).
+_ODD_STATUS_FOR = {
+    OP_GENERIC_ONOFF_SET: (OP_GENERIC_ONOFF_STATUS, 2),
+    OP_GENERIC_ONOFF_GET: (OP_GENERIC_ONOFF_STATUS, 2),
+    OP_LIGHT_LIGHTNESS_SET: (OP_LIGHT_LIGHTNESS_STATUS, 3),
+    OP_LIGHT_LIGHTNESS_GET: (OP_LIGHT_LIGHTNESS_STATUS, 3),
+    OP_LIGHT_CTL_SET: (OP_LIGHT_CTL_STATUS, 3),
+    OP_LIGHT_CTL_GET: (OP_LIGHT_CTL_STATUS, 3),
+    OP_LIGHT_CTL_TEMPERATURE_SET: (OP_LIGHT_CTL_TEMPERATURE_STATUS, 3),
+    OP_LIGHT_CTL_TEMPERATURE_GET: (OP_LIGHT_CTL_TEMPERATURE_STATUS, 3),
+    OP_LIGHT_CTL_TEMPERATURE_RANGE_GET: (OP_LIGHT_CTL_TEMPERATURE_RANGE_STATUS, 3),
+}
+
+_ACKNOWLEDGED_COMMANDS = {
+    "set_onoff": lambda c: c.set_onoff(UNICAST, True),
+    "get_onoff": lambda c: c.get_onoff(UNICAST),
+    "get_lightness": lambda c: c.get_lightness(UNICAST),
+    "set_lightness": lambda c: c.set_lightness(UNICAST, 0.5),
+    "set_ctl": lambda c: c.set_ctl(UNICAST, 0.5, 4000),
+    "get_ctl_temperature": lambda c: c.get_ctl_temperature(UNICAST),
+    "get_ctl": lambda c: c.get_ctl(UNICAST),
+    "get_ctl_temperature_range": lambda c: c.get_ctl_temperature_range(UNICAST),
+    "set_ctl_temperature": lambda c: c.set_ctl_temperature(UNICAST, 4000),
+}
+
+
+@pytest.mark.parametrize("command", sorted(_ACKNOWLEDGED_COMMANDS))
+async def test_a_status_of_an_unexpected_length_reads_as_no_answer(command):
+    """A Status we cannot parse tells us nothing, exactly like no Status.
+
+    It used to raise AccessError out of the command. The Home Assistant
+    coordinator treats an exception from a command as a dead link and drops
+    the connection, so each command to a lamp with an odd Status cost a
+    reconnect. ``get_relay`` and ``get_composition`` already returned None.
+    """
+    controller, bearer, _ = make_setup()
+    device = bearer.device
+
+    def odd(msg: ReceivedMessage) -> None:
+        opcode, length = _ODD_STATUS_FOR[msg.opcode]
+        device.send_access(msg.src, encode_opcode(opcode) + bytes(length))
+
+    device.on_message = odd
+    await controller.start()
+    try:
+        result = await _ACKNOWLEDGED_COMMANDS[command](controller)
+    finally:
+        await controller.stop()
+
+    assert result is None
+    assert not controller.failed
