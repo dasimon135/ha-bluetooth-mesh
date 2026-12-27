@@ -521,3 +521,51 @@ def test_parse_light_ctl_temperature_range_status_rejects_a_wrong_length():
 
     with pytest.raises(AccessError):
         parse_light_ctl_temperature_range_status(bytes.fromhex("8263" "00" "2003"))
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [
+        (0, 0x00),
+        (0.04, 0x01),  # asked for a fade: the shortest one, not none
+        (0.5, 0x05),
+        (6.2, 0x3E),  # last value the 100 ms step can hold
+        (6.3, 0x46),  # 6 x 1 s
+        (62, 0x7E),
+        (65, 0x86),  # 6 x 10 s
+        (620, 0xBE),
+        (1200, 0xC2),  # 2 x 10 min
+        (10**6, 0xFE),  # capped at 62 x 10 min, never 0x3F ("unknown")
+    ],
+)
+def test_transition_time_picks_the_finest_step_that_fits(seconds, expected):
+    from btmesh.access import encode_transition_time
+
+    assert encode_transition_time(seconds) == expected
+
+
+@pytest.mark.parametrize("seconds", [-1, float("nan"), float("inf")])
+def test_transition_time_rejects_what_is_not_a_duration(seconds):
+    from btmesh.access import encode_transition_time
+
+    with pytest.raises(AccessError):
+        encode_transition_time(seconds)
+
+
+def test_every_set_appends_transition_time_and_a_zero_delay():
+    from btmesh.access import (
+        generic_onoff_set,
+        light_ctl_set,
+        light_ctl_temperature_set,
+        light_lightness_set,
+    )
+
+    tail = bytes([0x32, 0x00])  # 50 x 100 ms, no delay
+    for build in (
+        lambda **kw: generic_onoff_set(True, 5, **kw),
+        lambda **kw: light_lightness_set(0x8000, 5, **kw),
+        lambda **kw: light_ctl_set(0x8000, 4000, 0, 5, **kw),
+        lambda **kw: light_ctl_temperature_set(4000, 0, 5, **kw),
+    ):
+        assert build(transition=5) == build() + tail
+        assert len(build(transition=5)) <= 11  # still one unsegmented message

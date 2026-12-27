@@ -9,6 +9,7 @@ pinned by the §8.3.6 sample payload in the tests. Access parameters are
 little-endian; multi-octet opcodes are big-endian on the wire.
 """
 
+import math
 from typing import NamedTuple
 
 from .errors import BtMeshError
@@ -71,6 +72,7 @@ __all__ = [
     "CompositionData",
     # Codec
     "encode_opcode",
+    "encode_transition_time",
     "parse_access",
     # Encoders
     "config_appkey_add",
@@ -522,13 +524,52 @@ def config_composition_data_get(page: int = 0) -> bytes:
     return encode_opcode(OP_CONFIG_COMPOSITION_DATA_GET) + bytes([page])
 
 
+# Generic Default Transition Time steps (Model spec §3.1.3): resolution bits,
+# and the seconds one step is worth.
+_TRANSITION_STEPS = ((0b00, 0.1), (0b01, 1.0), (0b10, 10.0), (0b11, 600.0))
+_TRANSITION_MAX_STEPS = 62  # 0x3F means "unknown" and is prohibited in a Set
+
+
+def encode_transition_time(seconds: float) -> int:
+    """Encode a duration as the one-octet Transition Time (Model spec §3.1.3).
+
+    Six bits of step count, two of resolution, so precision falls as the
+    duration grows: 100 ms steps up to 6.2 s, 1 s up to 62 s, 10 s up to
+    10 min 20 s, 10 min beyond. The finest resolution that holds the duration
+    is used, and anything past the last one is capped. A duration too short for
+    one step is sent as one step, because zero means "at once".
+    """
+    if not (math.isfinite(seconds) and seconds >= 0):
+        raise AccessError(f"transition time is not a duration: {seconds}")
+    if seconds == 0:
+        return 0
+    for resolution, step in _TRANSITION_STEPS:
+        count = max(1, round(seconds / step))
+        if count <= _TRANSITION_MAX_STEPS:
+            return resolution << 6 | count
+    return _TRANSITION_STEPS[-1][0] << 6 | _TRANSITION_MAX_STEPS
+
+
+def _transition_params(transition: float | None) -> bytes:
+    """The optional tail of a Set: Transition Time + Delay (always zero).
+
+    ``None`` leaves both out, and the node then applies its own default
+    transition time. The two only exist as a pair (Model spec §3.2.1.2).
+    """
+    if transition is None:
+        return b""
+    return bytes([encode_transition_time(transition), 0])
+
+
 def generic_onoff_get() -> bytes:
     """Generic OnOff Get (opcode 0x8201, no params) — app-keyed (Model spec §3.2.1.1)."""
     return encode_opcode(OP_GENERIC_ONOFF_GET)
 
 
-def generic_onoff_set(onoff: bool, tid: int, *, ack: bool = True) -> bytes:
-    """Generic OnOff Set without transition time (Model spec §3.2.1.2).
+def generic_onoff_set(
+    onoff: bool, tid: int, *, ack: bool = True, transition: float | None = None
+) -> bytes:
+    """Generic OnOff Set, over ``transition`` seconds if given (Model spec §3.2.1.2).
 
     ``ack=False`` uses the Set Unacknowledged opcode — the form for a group or
     virtual destination, where every subscriber replying to an acked Set would
@@ -538,7 +579,11 @@ def generic_onoff_set(onoff: bool, tid: int, *, ack: bool = True) -> bytes:
     if not 0 <= tid <= 0xFF:
         raise AccessError(f"TID out of range: {tid:#x}")
     opcode = OP_GENERIC_ONOFF_SET if ack else OP_GENERIC_ONOFF_SET_UNACK
-    return encode_opcode(opcode) + bytes([int(bool(onoff)), tid])
+    return (
+        encode_opcode(opcode)
+        + bytes([int(bool(onoff)), tid])
+        + _transition_params(transition)
+    )
 
 
 def light_lightness_get() -> bytes:
@@ -546,8 +591,10 @@ def light_lightness_get() -> bytes:
     return encode_opcode(OP_LIGHT_LIGHTNESS_GET)
 
 
-def light_lightness_set(lightness: int, tid: int, *, ack: bool = True) -> bytes:
-    """Light Lightness Set without transition time (Model spec §6.3.1.2).
+def light_lightness_set(
+    lightness: int, tid: int, *, ack: bool = True, transition: float | None = None
+) -> bytes:
+    """Light Lightness Set, over ``transition`` seconds if given (Model spec §6.3.1.2).
 
     ``ack=False`` uses the Set Unacknowledged opcode — see
     :func:`generic_onoff_set` for why a group/virtual destination wants it.
@@ -561,6 +608,7 @@ def light_lightness_set(lightness: int, tid: int, *, ack: bool = True) -> bytes:
         encode_opcode(opcode)
         + lightness.to_bytes(2, "little")
         + bytes([tid])
+        + _transition_params(transition)
     )
 
 
@@ -606,9 +654,10 @@ def light_ctl_temperature_range_get() -> bytes:
 
 
 def light_ctl_set(
-    lightness: int, temperature: int, delta_uv: int, tid: int, *, ack: bool = True
+    lightness: int, temperature: int, delta_uv: int, tid: int, *, ack: bool = True,
+    transition: float | None = None,
 ) -> bytes:
-    """Light CTL Set without transition time (Mesh Model spec §6.3.2.2).
+    """Light CTL Set, over ``transition`` seconds if given (Mesh Model spec §6.3.2.2).
 
     Params: CTL Lightness (2 LE) + CTL Temperature (2 LE, Kelvin) + CTL Delta UV
     (2 LE, signed int16) + TID (1). ``ack=False`` uses the Set Unacknowledged
@@ -627,13 +676,15 @@ def light_ctl_set(
         + temperature.to_bytes(2, "little")
         + delta_uv.to_bytes(2, "little", signed=True)
         + bytes([tid])
+        + _transition_params(transition)
     )
 
 
 def light_ctl_temperature_set(
-    temperature: int, delta_uv: int, tid: int, *, ack: bool = True
+    temperature: int, delta_uv: int, tid: int, *, ack: bool = True,
+    transition: float | None = None,
 ) -> bytes:
-    """Light CTL Temperature Set without transition time (Model spec §6.3.3.4).
+    """Light CTL Temperature Set, over ``transition`` seconds if given (§6.3.3.4).
 
     Params: CTL Temperature (2 LE, Kelvin) + CTL Delta UV (2 LE, signed int16) +
     TID (1). ``ack=False`` uses the Temperature Set Unacknowledged opcode.
@@ -650,6 +701,7 @@ def light_ctl_temperature_set(
         + temperature.to_bytes(2, "little")
         + delta_uv.to_bytes(2, "little", signed=True)
         + bytes([tid])
+        + _transition_params(transition)
     )
 
 

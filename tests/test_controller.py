@@ -15,6 +15,8 @@ fixture via :meth:`Network.from_connect_file`.
 import asyncio
 import os
 
+import pytest
+
 from btmesh import node as node_module
 from btmesh.access import (
     OP_GENERIC_ONOFF_GET,
@@ -147,6 +149,13 @@ def make_setup(tid: int = 0, fade: bool = False, range_status: int = 0x00):
     def responder(msg: ReceivedMessage) -> None:
         captured.append(msg)
         if msg.opcode in (OP_GENERIC_ONOFF_SET, OP_GENERIC_ONOFF_GET):
+            if fade and msg.opcode == OP_GENERIC_ONOFF_GET:
+                # Fading out: still lit, on its way to off.
+                device.send_access(
+                    msg.src,
+                    encode_opcode(OP_GENERIC_ONOFF_STATUS) + bytes([1, 0, 0x0A]),
+                )
+                return
             onoff = msg.params[0] if msg.opcode == OP_GENERIC_ONOFF_SET else 1
             device.send_access(
                 msg.src, encode_opcode(OP_GENERIC_ONOFF_STATUS) + bytes([onoff])
@@ -171,7 +180,8 @@ def make_setup(tid: int = 0, fade: bool = False, range_status: int = 0x00):
             device.send_access(  # report a fixed present lightness of 0x4000
                 msg.src,
                 encode_opcode(OP_LIGHT_LIGHTNESS_STATUS)
-                + (0x4000).to_bytes(2, "little"),
+                + (0x4000).to_bytes(2, "little")
+                + ((0x8000).to_bytes(2, "little") + bytes([0x0A]) if fade else b""),
             )
         elif msg.opcode == OP_LIGHT_CTL_TEMPERATURE_SET:
             temperature = msg.params[0:2]
@@ -1041,3 +1051,91 @@ async def test_a_late_subscribe_failure_marks_the_controller_failed():
         assert isinstance(controller.failure, RuntimeError)
     finally:
         await controller.stop()
+
+
+# --------------------------------------------------------------- transitions
+
+
+async def test_every_set_carries_the_transition_and_returns_the_target():
+    """Mid-fade the lamp reports a passing value; the target is what counts."""
+    controller, _, captured = make_setup(fade=True)
+    await controller.start()
+    try:
+        await controller.set_onoff(UNICAST, True, transition=5)
+        assert await controller.set_lightness(UNICAST, 0.5, transition=5) == 0x8000
+        await controller.set_ctl(UNICAST, 0.5, 4000, transition=5)
+        await controller.set_ctl_temperature(UNICAST, 4000, transition=5)
+        await controller.set_group_onoff(0xC028, False, transition=5)
+        await controller.set_group_lightness(0xC028, 0.5, transition=5)
+    finally:
+        await controller.stop()
+
+    assert len(captured) == 6
+    assert all(msg.params[-2:] == bytes([0x32, 0x00]) for msg in captured)
+
+
+async def test_a_read_during_a_fade_returns_where_the_lamp_is_going():
+    controller, _, _ = make_setup(fade=True)
+    await controller.start()
+    try:
+        assert await controller.get_onoff(UNICAST) is False
+        assert await controller.get_lightness(UNICAST) == 0x8000
+    finally:
+        await controller.stop()
+
+
+# ------------------------------------------------ a Status we cannot parse
+
+# What each acknowledged command is answered with, and a parameter length its
+# parser refuses: two bytes for OnOff (one, or three mid-transition), three for
+# the others (short of a complete Lightness, CTL or range Status).
+_ODD_STATUS_FOR = {
+    OP_GENERIC_ONOFF_SET: (OP_GENERIC_ONOFF_STATUS, 2),
+    OP_GENERIC_ONOFF_GET: (OP_GENERIC_ONOFF_STATUS, 2),
+    OP_LIGHT_LIGHTNESS_SET: (OP_LIGHT_LIGHTNESS_STATUS, 3),
+    OP_LIGHT_LIGHTNESS_GET: (OP_LIGHT_LIGHTNESS_STATUS, 3),
+    OP_LIGHT_CTL_SET: (OP_LIGHT_CTL_STATUS, 3),
+    OP_LIGHT_CTL_GET: (OP_LIGHT_CTL_STATUS, 3),
+    OP_LIGHT_CTL_TEMPERATURE_SET: (OP_LIGHT_CTL_TEMPERATURE_STATUS, 3),
+    OP_LIGHT_CTL_TEMPERATURE_GET: (OP_LIGHT_CTL_TEMPERATURE_STATUS, 3),
+    OP_LIGHT_CTL_TEMPERATURE_RANGE_GET: (OP_LIGHT_CTL_TEMPERATURE_RANGE_STATUS, 3),
+}
+
+_ACKNOWLEDGED_COMMANDS = {
+    "set_onoff": lambda c: c.set_onoff(UNICAST, True),
+    "get_onoff": lambda c: c.get_onoff(UNICAST),
+    "get_lightness": lambda c: c.get_lightness(UNICAST),
+    "set_lightness": lambda c: c.set_lightness(UNICAST, 0.5),
+    "set_ctl": lambda c: c.set_ctl(UNICAST, 0.5, 4000),
+    "get_ctl_temperature": lambda c: c.get_ctl_temperature(UNICAST),
+    "get_ctl": lambda c: c.get_ctl(UNICAST),
+    "get_ctl_temperature_range": lambda c: c.get_ctl_temperature_range(UNICAST),
+    "set_ctl_temperature": lambda c: c.set_ctl_temperature(UNICAST, 4000),
+}
+
+
+@pytest.mark.parametrize("command", sorted(_ACKNOWLEDGED_COMMANDS))
+async def test_a_status_of_an_unexpected_length_reads_as_no_answer(command):
+    """A Status we cannot parse tells us nothing, exactly like no Status.
+
+    It used to raise AccessError out of the command. The Home Assistant
+    coordinator treats an exception from a command as a dead link and drops
+    the connection, so each command to a lamp with an odd Status cost a
+    reconnect. ``get_relay`` and ``get_composition`` already returned None.
+    """
+    controller, bearer, _ = make_setup()
+    device = bearer.device
+
+    def odd(msg: ReceivedMessage) -> None:
+        opcode, length = _ODD_STATUS_FOR[msg.opcode]
+        device.send_access(msg.src, encode_opcode(opcode) + bytes(length))
+
+    device.on_message = odd
+    await controller.start()
+    try:
+        result = await _ACKNOWLEDGED_COMMANDS[command](controller)
+    finally:
+        await controller.stop()
+
+    assert result is None
+    assert not controller.failed

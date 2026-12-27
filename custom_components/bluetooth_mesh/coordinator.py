@@ -1257,11 +1257,14 @@ class MeshCoordinator:
 
     # --------------------------------------------------------------- commands
 
-    async def async_set_onoff(self, unicast: int, on: bool) -> bool | None:
+    async def async_set_onoff(
+        self, unicast: int, on: bool, *, transition: float | None = None
+    ) -> bool | None:
         """Set Generic OnOff on ``unicast`` (fire-and-forget; short status wait)."""
         return await self._run_connected(
             lambda c: c.set_onoff(
-                unicast, on, timeout=STATUS_TIMEOUT, retries=0
+                unicast, on, timeout=STATUS_TIMEOUT, retries=0,
+                transition=transition,
             )
         )
 
@@ -1320,14 +1323,18 @@ class MeshCoordinator:
         )
 
     async def async_set_lightness(
-        self, unicast: int, level_0_1: float
+        self, unicast: int, level_0_1: float, *, transition: float | None = None
     ) -> int | None:
         """Set Light Lightness (0..1) on ``unicast`` (fire-and-forget)."""
         return await self._run_connected(
-            lambda c: c.set_lightness(unicast, level_0_1, timeout=STATUS_TIMEOUT)
+            lambda c: c.set_lightness(
+                unicast, level_0_1, timeout=STATUS_TIMEOUT, transition=transition
+            )
         )
 
-    async def async_set_group_onoff(self, group_address: int, on: bool) -> bool:
+    async def async_set_group_onoff(
+        self, group_address: int, on: bool, *, transition: float | None = None
+    ) -> bool:
         """Set Generic OnOff on a mesh group address in one unacknowledged Set.
 
         Unlike :meth:`async_set_onoff`, there is no Status to settle on — see
@@ -1338,13 +1345,16 @@ class MeshCoordinator:
         """
 
         async def send(controller) -> bool:
-            await controller.set_group_onoff(group_address, on)
+            await controller.set_group_onoff(
+                group_address, on, transition=transition
+            )
             return not controller.failed
 
         return bool(await self._run_connected(send, expects_answer=False))
 
     async def async_set_group_lightness(
-        self, group_address: int, level_0_1: float
+        self, group_address: int, level_0_1: float, *,
+        transition: float | None = None,
     ) -> bool:
         """Set Light Lightness (0..1) on a mesh group address, unacknowledged.
 
@@ -1352,28 +1362,32 @@ class MeshCoordinator:
         """
 
         async def send(controller) -> bool:
-            await controller.set_group_lightness(group_address, level_0_1)
+            await controller.set_group_lightness(
+                group_address, level_0_1, transition=transition
+            )
             return not controller.failed
 
         return bool(await self._run_connected(send, expects_answer=False))
 
     async def async_set_ctl(
-        self, unicast: int, level_0_1: float, kelvin: int
+        self, unicast: int, level_0_1: float, kelvin: int, *,
+        transition: float | None = None,
     ) -> int | None:
         """Set Light CTL (lightness + temperature) on ``unicast`` (fire-and-forget)."""
         return await self._run_connected(
             lambda c: c.set_ctl(
-                unicast, level_0_1, kelvin, timeout=STATUS_TIMEOUT
+                unicast, level_0_1, kelvin, timeout=STATUS_TIMEOUT,
+                transition=transition,
             )
         )
 
     async def async_set_ctl_temperature(
-        self, unicast: int, kelvin: int
+        self, unicast: int, kelvin: int, *, transition: float | None = None
     ) -> int | None:
         """Set Light CTL Temperature only (K) on ``unicast`` (fire-and-forget)."""
         return await self._run_connected(
             lambda c: c.set_ctl_temperature(
-                unicast, kelvin, timeout=STATUS_TIMEOUT
+                unicast, kelvin, timeout=STATUS_TIMEOUT, transition=transition
             )
         )
 

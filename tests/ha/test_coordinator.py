@@ -78,6 +78,7 @@ class FakeController:
         # and the IV Index this controller encrypts with.
         self.beacon = None
         self.iv_index = 0
+        self.transitions: list[float | None] = []
         # What the node answers to a Composition Data Get (None = silence).
         self.composition = "composition-sentinel"
 
@@ -88,9 +89,11 @@ class FakeController:
         self.stopped = True
 
     async def set_onoff(
-        self, unicast: int, on: bool, *, timeout: float = 5.0, retries: int = 1
+        self, unicast: int, on: bool, *, timeout: float = 5.0, retries: int = 1,
+        transition: float | None = None,
     ) -> bool:
         self.calls.append(("set_onoff", unicast, on))
+        self.transitions.append(transition)
         self.seq += 1
         self.tid = (self.tid + 1) & 0xFF
         return on
@@ -100,25 +103,31 @@ class FakeController:
         return True
 
     async def set_lightness(
-        self, unicast: int, level_0_1: float, *, timeout: float = 5.0
+        self, unicast: int, level_0_1: float, *, timeout: float = 5.0,
+        transition: float | None = None,
     ) -> int:
         self.calls.append(("set_lightness", unicast, level_0_1))
+        self.transitions.append(transition)
         self.seq += 1
         self.tid = (self.tid + 1) & 0xFF
         return round(level_0_1 * 0xFFFF)
 
     async def set_ctl(
-        self, unicast: int, level_0_1: float, kelvin: int, *, timeout: float = 5.0
+        self, unicast: int, level_0_1: float, kelvin: int, *, timeout: float = 5.0,
+        transition: float | None = None,
     ) -> int:
         self.calls.append(("set_ctl", unicast, level_0_1, kelvin))
+        self.transitions.append(transition)
         self.seq += 1
         self.tid = (self.tid + 1) & 0xFF
         return kelvin
 
     async def set_ctl_temperature(
-        self, unicast: int, kelvin: int, *, timeout: float = 5.0
+        self, unicast: int, kelvin: int, *, timeout: float = 5.0,
+        transition: float | None = None,
     ) -> int:
         self.calls.append(("set_ctl_temperature", unicast, kelvin))
+        self.transitions.append(transition)
         self.seq += 1
         self.tid = (self.tid + 1) & 0xFF
         return kelvin
@@ -130,13 +139,20 @@ class FakeController:
         self.seq += 1
         return self.composition
 
-    async def set_group_onoff(self, group_address: int, on: bool) -> None:
+    async def set_group_onoff(
+        self, group_address: int, on: bool, *, transition: float | None = None
+    ) -> None:
         self.calls.append(("set_group_onoff", group_address, on))
+        self.transitions.append(transition)
         self.seq += 1
         self.tid = (self.tid + 1) & 0xFF
 
-    async def set_group_lightness(self, group_address: int, level_0_1: float) -> None:
+    async def set_group_lightness(
+        self, group_address: int, level_0_1: float, *,
+        transition: float | None = None,
+    ) -> None:
         self.calls.append(("set_group_lightness", group_address, level_0_1))
+        self.transitions.append(transition)
         self.seq += 1
         self.tid = (self.tid + 1) & 0xFF
 
@@ -2741,7 +2757,9 @@ class SilentController(FakeController):
         super().__init__()
         self.answering = set(answering)
 
-    async def set_onoff(self, unicast, on, *, timeout=5.0, retries=1):
+    async def set_onoff(
+        self, unicast, on, *, timeout=5.0, retries=1, transition=None
+    ):
         await super().set_onoff(unicast, on)
         return on if unicast in self.answering else None
 
@@ -2886,3 +2904,21 @@ async def test_the_suggested_address_is_a_new_one(
         issue = _silent_issue(hass, entry)
         assert issue.translation_placeholders["new_addr"] == suggested
         await coord.async_stop()
+
+
+async def test_every_set_passes_the_transition_to_the_controller(hass) -> None:
+    entry = _make_entry(hass)
+    fake = FakeController()
+    with _patch_transport(fake):
+        coord = MeshCoordinator(hass, entry)
+        await coord.async_start()
+        await coord.async_set_onoff(UNICAST, True, transition=1.0)
+        await coord.async_set_lightness(UNICAST, 0.5, transition=2.0)
+        await coord.async_set_ctl(UNICAST, 0.5, 4000, transition=3.0)
+        await coord.async_set_ctl_temperature(UNICAST, 4000, transition=4.0)
+        fake.failed = False
+        await coord.async_set_group_onoff(0xC028, True, transition=5.0)
+        await coord.async_set_group_lightness(0xC028, 0.5, transition=6.0)
+        await coord.async_stop()
+
+    assert fake.transitions == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
