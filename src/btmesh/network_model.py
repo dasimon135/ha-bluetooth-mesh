@@ -6,6 +6,10 @@ AppKey, and every node's composition (unicast, elements, models) — as a
 ``.connect`` JSON file. This module parses that file into an immutable model
 so the runtime knows which key to use and which element/unicast to address.
 
+``.connect`` is the Bluetooth SIG's Mesh Configuration Database format plus
+ThingOS fields prefixed ``tos_``, so the plain database that Nordic's nRF Mesh
+app exports parses here too.
+
 The model here is deliberately DISTINCT from :mod:`btmesh.node`:
 
 * :class:`btmesh.node.MeshNode` is the *runtime* — it sends/receives access
@@ -209,6 +213,9 @@ class Network:
     # internal "all nodes" pseudo-group every export carries. Empty for an
     # export with none, or one from an app that does not write this field.
     groups: tuple[Group, ...] = ()
+    # Addresses in use on the mesh by something that is not in ``nodes``: the
+    # phone that provisioned it, or a node this parser had to skip.
+    reserved: frozenset[int] = frozenset()
 
     @property
     def identifier(self) -> str:
@@ -271,9 +278,9 @@ class Network:
 
     def unicast_addresses(self) -> frozenset[int]:
         """Every element address the export accounts for (spec §3.4.2)."""
-        return frozenset(
+        return self.reserved | {
             element.unicast for node in self.nodes for element in node.elements
-        )
+        }
 
     def free_unicast(self, preferred: int = UNICAST_MAX) -> int:
         """``preferred`` if no imported element owns it, else the next one down.
@@ -325,10 +332,22 @@ class Network:
         # entire network unusable with no way to tell which one was at fault.
         nodes = []
         skipped: list[str] = []
+        reserved: set[int] = set()
+        provisioners = _provisioner_uuids(data.get("provisioners"))
         for raw_node in raw_nodes:
+            # The database lists the provisioning phone as a node like any
+            # other, down to lighting models it hosts for its own use. It is
+            # not a lamp, but its addresses are taken all the same.
+            if (
+                isinstance(raw_node, dict)
+                and _uuid_key(raw_node.get("UUID")) in provisioners
+            ):
+                reserved |= _claimed_addresses(raw_node)
+                continue
             try:
                 nodes.append(_parse_node(raw_node))
             except NetworkModelError as exc:
+                reserved |= _claimed_addresses(raw_node)
                 name = (
                     raw_node.get("UUID", "?")
                     if isinstance(raw_node, dict)
@@ -359,6 +378,7 @@ class Network:
             nodes=tuple(nodes),
             app_keys=app_keys,
             groups=_parse_groups(data.get("tos_groups", [])),
+            reserved=frozenset(reserved),
         )
 
     @classmethod
@@ -535,8 +555,48 @@ def _unicast(address: int, label: str) -> int:
     return address
 
 
+def _uuid_key(value: object) -> str:
+    """A UUID reduced to its hex digits, "" when it is not one.
+
+    Exporters disagree on dashes and case, sometimes within one file.
+    """
+    return value.replace("-", "").lower() if isinstance(value, str) else ""
+
+
+def _provisioner_uuids(entries: object) -> frozenset[str]:
+    """UUIDs of the devices that provisioned the network (``provisioners[]``)."""
+    if not isinstance(entries, list):
+        return frozenset()
+    keys = {_uuid_key(e.get("UUID")) for e in entries if isinstance(e, dict)}
+    return frozenset(keys - {""})
+
+
+def _claimed_addresses(raw: object) -> set[int]:
+    """The element addresses of an entry that is not kept as a node.
+
+    Best effort, never raises: the entry may be here because it is malformed.
+    """
+    if not isinstance(raw, dict):
+        return set()
+    try:
+        base = _hex_int(raw.get("unicastAddress"), "nodes[].unicastAddress")
+    except NetworkModelError:
+        return set()
+    elements = raw.get("elements")
+    count = len(elements) if isinstance(elements, list) else 0
+    return {
+        address
+        for address in range(base, base + max(count, 1))
+        if UNICAST_MIN <= address <= UNICAST_MAX
+    }
+
+
 def _node_name(node: dict) -> str:
-    """Friendly name: ``tos_devices[0].name`` else ``tos_node.type`` else ""."""
+    """Friendly name, "" when the export has none.
+
+    ``tos_devices[0].name``, else ``tos_node.type``, else the database's own
+    ``name``: last, so that ThingOS lamps keep the name they already have.
+    """
     tos_devices = node.get("tos_devices")
     if isinstance(tos_devices, list) and tos_devices:
         name = tos_devices[0].get("name") if isinstance(tos_devices[0], dict) else None
@@ -547,7 +607,8 @@ def _node_name(node: dict) -> str:
         type_ = tos_node.get("type")
         if isinstance(type_, str) and type_:
             return type_
-    return ""
+    name = node.get("name")
+    return name if isinstance(name, str) else ""
 
 
 def _output_names(node: dict) -> dict[int, str]:
