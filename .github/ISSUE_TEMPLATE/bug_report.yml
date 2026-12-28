@@ -29,7 +29,7 @@ body:
     id: integration-version
     attributes:
       label: Bluetooth Mesh version
-      description: HACS -> Bluetooth Mesh (e.g. 0.6.0)
+      description: Settings > Marketplace -> Bluetooth Mesh (e.g. 0.6.0)
       placeholder: "0.6.0"
     validations:
       required: true

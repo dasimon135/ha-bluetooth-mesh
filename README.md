@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/dasimon135/ha-bluetooth-mesh)](https://github.com/dasimon135/ha-bluetooth-mesh/releases)
 [![Tests](https://github.com/dasimon135/ha-bluetooth-mesh/actions/workflows/tests.yml/badge.svg)](https://github.com/dasimon135/ha-bluetooth-mesh/actions/workflows/tests.yml)
 [![Validate](https://github.com/dasimon135/ha-bluetooth-mesh/actions/workflows/validate.yml/badge.svg)](https://github.com/dasimon135/ha-bluetooth-mesh/actions/workflows/validate.yml)
-[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration)
+[![Marketplace Default](https://img.shields.io/badge/Marketplace-Default-41BDF5.svg)](https://github.com/hacs/integration)
 [![License](https://img.shields.io/github/license/dasimon135/ha-bluetooth-mesh)](LICENSE)
 
 Control **Bluetooth Mesh lighting** from Home Assistant — Häfele Connect Mesh
@@ -211,14 +211,15 @@ connected.
 
 ## Installation
 
-Bluetooth Mesh is in the default HACS store, so there is no custom repository
-to add. This button opens it in HACS on your own Home Assistant:
+Bluetooth Mesh is in the Marketplace (HACS before Home Assistant 2026.11),
+so there is no custom repository to add. This button opens it there on your own
+Home Assistant:
 
-[![Open the Bluetooth Mesh repository inside your Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=dasimon135&repository=ha-bluetooth-mesh&category=integration)
+[![Open the Bluetooth Mesh repository in the Home Assistant Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=dasimon135&repository=ha-bluetooth-mesh&category=integration)
 
-1. **Download *Bluetooth Mesh*** from that page and restart Home Assistant. If
-   the button does not reach your instance, open HACS and search for
-   *Bluetooth Mesh* instead.
+1. **Install *Bluetooth Mesh*** from that page, and restart Home Assistant if it
+   asks for it. If the button does not reach your instance, open **Settings →
+   Marketplace** and search for *Bluetooth Mesh* instead.
 2. **Export your network** from the vendor app as a `.connect` file.
 3. **Add the integration** (Settings → Devices & Services → Add Integration →
    *Bluetooth Mesh*) and paste the contents of the `.connect` file when
@@ -327,7 +328,7 @@ issue is waiting on a reporter's confirmation.
 ### Vendored library
 
 `src/btmesh/` is the canonical library (the source of truth, published to PyPI).
-Because HACS installs `custom_components/bluetooth_mesh/` as-is, the integration
+Because the Marketplace installs `custom_components/bluetooth_mesh/` as-is, the integration
 ships a **vendored copy** of the library at
 `custom_components/bluetooth_mesh/btmesh/`, so it installs with no external
 `btmesh` dependency (only `cryptography`, which Home Assistant already provides).
@@ -339,7 +340,7 @@ python scripts/sync_vendored_btmesh.py
 
 CI runs `python scripts/sync_vendored_btmesh.py --check` and fails on drift.
 It has to: each tree is imported by a different half of the test suite, so a
-forgotten re-sync breaks no test and would ship a stale stack to HACS users on
+forgotten re-sync breaks no test and would ship a stale stack to users on
 a green build.
 
 ## Documentation
@@ -389,7 +390,7 @@ To get a useful answer on the first exchange, include:
 New versions are announced here first. A short note may follow in the forum
 thread, but this page is the only complete record. To hear about one:
 
-- **HACS already offers you the update**, release notes included — nothing to do;
+- **the Marketplace already offers you the update**, release notes included — nothing to do;
 - subscribe to `https://github.com/dasimon135/ha-bluetooth-mesh/releases.atom` in
   any RSS reader, or inside Home Assistant through the `feedreader` integration;
 - or use **Watch → Custom → Releases** on this repository.
