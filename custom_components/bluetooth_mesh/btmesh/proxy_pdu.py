@@ -42,6 +42,12 @@ MSG_TYPE_MESH_BEACON = 0x01
 MSG_TYPE_PROXY_CONFIG = 0x02
 MSG_TYPE_PROVISIONING_PDU = 0x03
 
+# Longest message a reassembly may reach. Nothing this stack exchanges comes
+# near it (a network PDU is 29 octets at most, the largest provisioning PDU
+# 65), and without a bound a peer that never sends its last segment grows the
+# buffer for as long as the link lives.
+MAX_MESSAGE_LEN = 512
+
 
 def _header(sar: int, msg_type: int) -> int:
     return (sar << 6) | msg_type
@@ -105,6 +111,8 @@ class Reassembler:
         if sar == SAR_FIRST:
             if in_progress:
                 self._fail("first segment received mid-reassembly")
+            if len(payload) > MAX_MESSAGE_LEN:
+                self._fail(f"message too long (more than {MAX_MESSAGE_LEN} octets)")
             self._msg_type = msg_type
             self._buffer = bytearray(payload)
             return None
@@ -117,6 +125,8 @@ class Reassembler:
                 f"message type changed mid-reassembly "
                 f"(0x{self._msg_type:02x} -> 0x{msg_type:02x})"
             )
+        if len(self._buffer) + len(payload) > MAX_MESSAGE_LEN:
+            self._fail(f"message too long (more than {MAX_MESSAGE_LEN} octets)")
         self._buffer.extend(payload)
         if sar == SAR_LAST:
             result = (msg_type, bytes(self._buffer))

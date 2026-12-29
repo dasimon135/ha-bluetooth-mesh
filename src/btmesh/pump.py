@@ -77,8 +77,23 @@ class BearerPump:
         producer/consumer bookkeeping rather than a fixed delay, so it returns
         exactly when the backlog at the time of the call has drained, not a
         moment before or a guessed sleep after.
+
+        A pump that died on a write never drains its queue, so the join alone
+        would wait forever: the wait also ends when the pump task does, and
+        the failure is raised to the caller.
         """
-        await self._queue.join()
+        if self._task is None:
+            await self._queue.join()
+            return
+        drained = asyncio.ensure_future(self._queue.join())
+        try:
+            await asyncio.wait(
+                {drained, self._task}, return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            drained.cancel()
+        if self.failure is not None:
+            raise self.failure
 
     async def stop(self) -> None:
         if self._task is not None:

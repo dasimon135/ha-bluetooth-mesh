@@ -6,6 +6,29 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A command sent just after a reconnection is no longer at risk of being
+  ignored as a repeat.** A held link sends on its own when it acknowledges a
+  long message a lamp publishes, and each of those sends uses a sequence
+  number. The count was only taken back after a command, so a link that
+  dropped right after such an acknowledgment gave the next one numbers already
+  used, and a node may drop those. The count is now also taken back whenever a
+  link is released.
+- **A group command on a link that has just died fails at once** instead of
+  waiting for the command timeout.
+- **A proxy that never finishes a message can no longer grow memory without
+  limit.** A message that passes 512 octets while being put back together is
+  dropped, and the link carries on. Real messages are a few dozen octets.
+- **An export whose `meshUUID` holds a path separator, or is far too long, no
+  longer decides where its sequence file is written.** That file now gets a
+  name derived from the value. Every ordinary `meshUUID` keeps the file it
+  already has.
+
+### Changed
+
+- The test and validation workflows run with a read-only token.
+
 ## [0.13.1] — 2026-12-27
 
 Fixes only, one of them about keys appearing in the log. Entities, options and

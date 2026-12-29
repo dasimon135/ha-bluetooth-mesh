@@ -2922,3 +2922,95 @@ async def test_every_set_passes_the_transition_to_the_controller(hass) -> None:
         await coord.async_stop()
 
     assert fake.transitions == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+
+
+async def test_seq_spent_between_two_commands_survives_the_teardown(hass) -> None:
+    """A held link spends SEQ numbers on its own, not only inside a command.
+
+    Acknowledging a segmented message a lamp publishes is a network PDU sent
+    from the timer, with no command running. The cursor only came back after a
+    command, so a link dropped right after such an acknowledgment handed the
+    next controller numbers already used, and the nodes are entitled to drop
+    them as replays.
+    """
+    entry = _make_entry(hass)
+    built: list[FakeController] = []
+
+    def ctor(network, bearer, *, src_addr, seq, tid, iv_index, app_key):
+        built.append(FakeController(seq=seq, tid=tid))
+        built[-1].iv_index = iv_index
+        return built[-1]
+
+    with _patch_transport(None, ctor_side_effect=ctor):
+        coord = MeshCoordinator(hass, entry)
+        await coord.async_start()
+        await coord.async_set_onoff(UNICAST, True)
+        held = coord._controller
+
+        held.seq += 3  # acknowledgments sent while the link sat idle
+        spent = held.seq
+        held.failed = True  # the link dies; the next command rebuilds it
+        await coord.async_set_onoff(UNICAST, False)
+
+        assert built[-1] is not held
+        assert coord.seq > spent  # the new controller started past them
+    await coord.async_stop()
+
+    stored = await coord._store.async_load()
+    assert stored["seq"] > spent
+
+
+async def test_seq_spent_on_an_idle_link_is_stored_when_the_entry_stops(hass) -> None:
+    entry = _make_entry(hass)
+    fake = FakeController()
+    with _patch_transport(fake):
+        coord = MeshCoordinator(hass, entry)
+        await coord.async_start()
+        await coord.async_set_onoff(UNICAST, True)
+        fake.seq += 3
+        await coord.async_stop()
+
+    stored = await coord._store.async_load()
+    assert stored["seq"] == fake.seq
+
+
+def _entry_with_uuid(hass, uuid: str) -> MockConfigEntry:
+    export = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    export["meshUUID"] = uuid
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_CONNECT_JSON: json.dumps(export)}, unique_id=uuid
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+@pytest.mark.parametrize(
+    "uuid", ["../../secrets", "..\\..\\secrets", "a/b", "x" * 300, "a\x00b"]
+)
+async def test_the_seq_file_name_cannot_leave_the_storage_folder(hass, uuid) -> None:
+    """The export's ``meshUUID`` is free text, and it named the SEQ file as is.
+
+    A value holding a path separator put the file wherever it pointed, and one
+    too long for a file name could not be written at all, which silently loses
+    the cursor.
+    """
+    coord = MeshCoordinator(hass, _entry_with_uuid(hass, uuid))
+
+    name = coord._store.key
+    assert "/" not in name and "\\" not in name and "\x00" not in name
+    assert len(name) < 100
+    assert name.startswith(f"{DOMAIN}.") and name.endswith(".seq")
+
+
+async def test_two_unusable_uuids_do_not_share_a_seq_file(hass) -> None:
+    first = MeshCoordinator(hass, _entry_with_uuid(hass, "a/b"))
+    second = MeshCoordinator(hass, _entry_with_uuid(hass, "a/c"))
+    assert first._store.key != second._store.key
+
+
+async def test_an_ordinary_uuid_keeps_the_seq_file_it_always_had(hass) -> None:
+    """Renaming the file would restart the cursor at 0 for every install."""
+    coord = MeshCoordinator(hass, _make_entry(hass))
+    assert coord._store.key == (
+        f"{DOMAIN}.0f0e0d0c-0b0a-0908-0706-050403020100.seq"
+    )
