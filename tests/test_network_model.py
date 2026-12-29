@@ -647,3 +647,101 @@ def test_a_group_whose_address_is_not_a_group_address_is_skipped(address):
     ]
 
     assert [g.name for g in Network.from_connect(doc).groups] == ["Diele"]
+
+
+# ------------------------------------------------------------ nRF Mesh exports
+#
+# The fixture is FABRICATED from the serializers in Nordic's Android and iOS
+# mesh libraries (field names, hex widths, which fields are optional). It is
+# not a file the app wrote.
+
+NRF_FIXTURE = os.path.join(
+    os.path.dirname(__file__), "fixtures", "sample.nrfmesh.json"
+)
+
+
+def _nrf_doc():
+    with open(NRF_FIXTURE, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def test_an_nrf_mesh_export_imports_its_lamp():
+    network = Network.from_connect(_nrf_doc())
+
+    assert network.net_key == NET_KEY
+    assert network.app_key_for_models([0x1000, 0x1300]).key == APP_KEY
+    [lamp] = network.nodes
+    assert lamp.name == "Desk Lamp"
+    assert lamp.unicast == 0x0003
+    assert lamp.element_for_model(0x1306).unicast == 0x0004
+
+
+def test_the_vendor_app_names_win_over_the_standard_name():
+    doc = _nrf_doc()
+    doc["nodes"][1]["tos_devices"] = [{"name": "Kitchen"}]
+
+    assert Network.from_connect(doc).nodes[0].name == "Kitchen"
+
+
+@pytest.mark.parametrize("name", [None, 7, "", {}])
+def test_a_standard_name_that_is_not_text_is_ignored(name):
+    doc = _nrf_doc()
+    doc["nodes"][1]["name"] = name
+
+    assert Network.from_connect(doc).nodes[0].name == ""
+
+
+@pytest.mark.parametrize("cid", ["0059", None])
+def test_the_phone_is_not_a_device_but_keeps_its_addresses(cid, caplog):
+    """The phone is listed in ``nodes`` too, with or without a ``cid``.
+
+    It is not something to control, and sending from its address would have
+    every lamp drop our messages as replays.
+    """
+    doc = _nrf_doc()
+    if cid is None:
+        del doc["nodes"][0]["cid"]
+
+    network = Network.from_connect(doc)
+
+    assert [node.name for node in network.nodes] == ["Desk Lamp"]
+    assert network.unicast_addresses() == {0x0001, 0x0002, 0x0003, 0x0004}
+    assert "skipped" not in caplog.text
+
+
+def test_a_provisioner_uuid_matches_whatever_its_spelling():
+    """Older nRF Mesh versions wrote UUIDs as 32 bare hex characters."""
+    doc = _nrf_doc()
+    doc["provisioners"][0]["UUID"] = "a0a1a2a3a4a546a7a8a9aaabacadaeaf"
+
+    assert [node.name for node in Network.from_connect(doc).nodes] == ["Desk Lamp"]
+
+
+@pytest.mark.parametrize(
+    "provisioners", [None, {}, "x", [None], [{}], [{"UUID": 3}], [{"UUID": ""}]]
+)
+def test_a_malformed_provisioner_list_sets_nothing_aside(provisioners):
+    doc = _connect_doc([dict(_GOOD_NODE, UUID="")])
+    doc["provisioners"] = provisioners
+
+    assert len(Network.from_connect(doc).nodes) == 1
+
+
+def test_a_provisioner_with_an_unreadable_address_does_not_sink_the_import():
+    doc = _nrf_doc()
+    doc["nodes"][0]["unicastAddress"] = "zz"
+
+    network = Network.from_connect(doc)
+
+    assert network.unicast_addresses() == {0x0003, 0x0004}
+
+
+def test_an_unreadable_node_keeps_its_addresses_reserved():
+    """Skipped or not, the node is on the mesh and owns its addresses."""
+    broken = {k: v for k, v in _GOOD_NODE.items() if k != "cid"}
+    broken.update(UUID="broken", unicastAddress="7FFF", elements=[])
+
+    network = Network.from_connect(_connect_doc([_GOOD_NODE, broken]))
+
+    assert [node.uuid for node in network.nodes] == ["n1"]
+    assert network.free_unicast() == 0x7FFE

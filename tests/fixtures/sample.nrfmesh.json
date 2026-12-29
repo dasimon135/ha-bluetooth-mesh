@@ -1,0 +1,232 @@
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "id": "https://www.bluetooth.com/specifications/specs/mesh-cdb-1-0-1-schema.json#",
+  "version": "1.0.1",
+  "meshUUID": "1F1E1D1C-1B1A-4918-9716-151413121110",
+  "meshName": "nRF Mesh Network",
+  "timestamp": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "netKeys": [
+    {
+      "name": "Network Key 1",
+      "index": 0,
+      "key": "00112233445566778899AABBCCDDEEFF",
+      "phase": 0,
+      "minSecurity": "insecure",
+      "timestamp": "2026-12-29T09:00:00Z"
+    }
+  ],
+  "appKeys": [
+    {
+      "name": "Application Key 1",
+      "index": 0,
+      "boundNetKey": 0,
+      "key": "0F0E0D0C0B0A09080706050403020100"
+    }
+  ],
+  "provisioners": [
+    {
+      "provisionerName": "nRF Mesh Provisioner",
+      "UUID": "A0A1A2A3-A4A5-46A7-A8A9-AAABACADAEAF",
+      "allocatedUnicastRange": [
+        {
+          "lowAddress": "0001",
+          "highAddress": "199A"
+        }
+      ],
+      "allocatedGroupRange": [
+        {
+          "lowAddress": "C000",
+          "highAddress": "CC9A"
+        }
+      ],
+      "allocatedSceneRange": []
+    }
+  ],
+  "nodes": [
+    {
+      "UUID": "A0A1A2A3-A4A5-46A7-A8A9-AAABACADAEAF",
+      "name": "nRF Mesh Provisioner",
+      "deviceKey": "FFEEDDCCBBAA99887766554433221100",
+      "unicastAddress": "0001",
+      "security": "secure",
+      "configComplete": true,
+      "cid": "0059",
+      "defaultTTL": 5,
+      "netKeys": [
+        {
+          "index": 0,
+          "updated": false
+        }
+      ],
+      "appKeys": [
+        {
+          "index": 0,
+          "updated": false
+        }
+      ],
+      "elements": [
+        {
+          "name": "Primary Element",
+          "index": 0,
+          "location": "0000",
+          "models": [
+            {
+              "modelId": "0000",
+              "bind": [],
+              "subscribe": []
+            },
+            {
+              "modelId": "0001",
+              "bind": [],
+              "subscribe": []
+            },
+            {
+              "modelId": "1000",
+              "bind": [
+                0
+              ],
+              "subscribe": []
+            },
+            {
+              "modelId": "1001",
+              "bind": [
+                0
+              ],
+              "subscribe": []
+            }
+          ]
+        },
+        {
+          "name": "Secondary Element",
+          "index": 1,
+          "location": "0000",
+          "models": [
+            {
+              "modelId": "1002",
+              "bind": [
+                0
+              ],
+              "subscribe": []
+            }
+          ]
+        }
+      ],
+      "excluded": false
+    },
+    {
+      "UUID": "B0B1B2B3-B4B5-46B7-B8B9-BABBBCBDBEBF",
+      "name": "Desk Lamp",
+      "deviceKey": "112233445566778899AABBCCDDEEFF00",
+      "unicastAddress": "0003",
+      "security": "insecure",
+      "configComplete": true,
+      "cid": "0211",
+      "pid": "0001",
+      "vid": "3333",
+      "crpl": "0069",
+      "features": {
+        "friend": 2,
+        "lowPower": 2,
+        "proxy": 1,
+        "relay": 1
+      },
+      "defaultTTL": 5,
+      "netKeys": [
+        {
+          "index": 0,
+          "updated": false
+        }
+      ],
+      "appKeys": [
+        {
+          "index": 0,
+          "updated": false
+        }
+      ],
+      "elements": [
+        {
+          "name": "Element: 0x0003",
+          "index": 0,
+          "location": "0000",
+          "models": [
+            {
+              "modelId": "0000",
+              "bind": [],
+              "subscribe": []
+            },
+            {
+              "modelId": "0002",
+              "bind": [],
+              "subscribe": []
+            },
+            {
+              "modelId": "1000",
+              "bind": [
+                0
+              ],
+              "subscribe": []
+            },
+            {
+              "modelId": "1002",
+              "bind": [],
+              "subscribe": []
+            },
+            {
+              "modelId": "1300",
+              "bind": [
+                0
+              ],
+              "subscribe": []
+            },
+            {
+              "modelId": "1301",
+              "bind": [],
+              "subscribe": []
+            },
+            {
+              "modelId": "1303",
+              "bind": [
+                0
+              ],
+              "subscribe": []
+            },
+            {
+              "modelId": "1304",
+              "bind": [],
+              "subscribe": []
+            },
+            {
+              "modelId": "02110000",
+              "bind": [],
+              "subscribe": []
+            }
+          ]
+        },
+        {
+          "name": "Element: 0x0004",
+          "index": 1,
+          "location": "0000",
+          "models": [
+            {
+              "modelId": "1002",
+              "bind": [],
+              "subscribe": []
+            },
+            {
+              "modelId": "1306",
+              "bind": [
+                0
+              ],
+              "subscribe": []
+            }
+          ]
+        }
+      ],
+      "excluded": false
+    }
+  ],
+  "groups": [],
+  "scenes": [],
+  "networkExclusions": []
+}

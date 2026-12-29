@@ -1122,6 +1122,19 @@ async def test_a_two_output_controller_gets_one_light_per_output(hass) -> None:
     ]
 
 
+async def test_an_nrf_mesh_network_gives_its_lamp_and_not_the_phone(hass) -> None:
+    """The exporting phone hosts a Generic OnOff Server of its own."""
+    network = Network.from_connect_file(
+        str(FIXTURE.with_name("sample.nrfmesh.json"))
+    )
+
+    added, _ = await _setup(hass, network)
+
+    assert [light.unique_id for light in added] == [f"{network.identifier}_0003"]
+    assert added[0].device_info["name"] == "Desk Lamp"
+    assert added[0].supported_color_modes == {ColorMode.COLOR_TEMP}
+
+
 async def test_the_first_output_keeps_the_identity_it_already_had(hass) -> None:
     """Element 0's address IS the node's, so nobody's entity is renamed."""
     added, _ = await _setup(hass, _two_output_network())
