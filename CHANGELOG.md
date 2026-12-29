@@ -22,12 +22,29 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ThingOS app keep their name.
 - The phone that created the network is no longer treated as one of its nodes
   when the export lists it as the provisioner.
+- The test and validation workflows run with a read-only token.
 
 ### Fixed
 
 - Home Assistant no longer picks, as its own address, one that belongs to that
   phone or to a node it could not read. The lamps would have ignored it
   without any error.
+- **A command sent just after a reconnection is no longer at risk of being
+  ignored as a repeat.** A held link sends on its own when it acknowledges a
+  long message a lamp publishes, and each of those sends uses a sequence
+  number. The count was only taken back after a command, so a link that
+  dropped right after such an acknowledgment gave the next one numbers already
+  used, and a node may drop those. The count is now also taken back whenever a
+  link is released.
+- **A group command on a link that has just died fails at once** instead of
+  waiting for the command timeout.
+- **A proxy that never finishes a message can no longer grow memory without
+  limit.** A message that passes 512 octets while being put back together is
+  dropped, and the link carries on. Real messages are a few dozen octets.
+- **An export whose `meshUUID` holds a path separator, or is far too long, no
+  longer decides where its sequence file is written.** That file now gets a
+  name derived from the value. Every ordinary `meshUUID` keeps the file it
+  already has.
 
 ## [0.13.1] — 2026-12-27
 

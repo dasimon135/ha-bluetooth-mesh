@@ -34,6 +34,7 @@ Three cross-cutting concerns live here rather than in the entities:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from datetime import timedelta
@@ -228,6 +229,29 @@ LATE_LINK_FIRST_LOOK = 30.0
 # itself is :data:`.const.DEFAULT_KEEPALIVE`.
 
 
+# Longest network identifier used as is in a file name: a UUID is 36 characters.
+_MAX_KEY_PART = 64
+
+
+def _seq_store_key(identifier: str) -> str:
+    """The Store key (a file name under ``.storage``) for a network's cursor.
+
+    The identifier is the export's ``meshUUID``, free text, and it used to name
+    the file as it came: one holding a path separator put the file wherever it
+    pointed, and one too long for a file name could not be written at all. Such
+    a value is replaced by its digest. Any other keeps the name it always had,
+    because a renamed file is a cursor restarted at 0, and every command
+    dropped as a replay.
+    """
+    part = identifier.lower()
+    unusable = len(part) > _MAX_KEY_PART or any(
+        char in "/\\" or ord(char) < 0x20 for char in part
+    )
+    if unusable:
+        part = hashlib.sha256(part.encode()).hexdigest()[:32]
+    return f"{DOMAIN}.{part}.seq"
+
+
 class MeshCoordinator:
     """Own one mesh subnet's network model and its proxy link for an entry.
 
@@ -252,7 +276,7 @@ class MeshCoordinator:
         # a replay, in silence, until it had climbed back past the old value.
         # The file is left behind on removal for the same reason.
         self._store: Store = Store(
-            hass, STORAGE_VERSION, f"{DOMAIN}.{self._network.identifier.lower()}.seq"
+            hass, STORAGE_VERSION, _seq_store_key(self._network.identifier)
         )
         # Where the cursor lived up to v0.9.0; read once, then deleted.
         self._legacy_store: Store = Store(
@@ -1218,9 +1242,28 @@ class MeshCoordinator:
                 await controller.stop()
             except Exception:  # noqa: BLE001
                 logger.debug("controller stop failed", exc_info=True)
+            self._take_seq(controller)
         await self._disconnect(client)
         for extra in extras:
             await self._disconnect(extra)
+
+    def _take_seq(self, controller) -> None:
+        """Take back the SEQ numbers a controller spent outside any command.
+
+        A held link sends on its own: acknowledging a segmented message a lamp
+        publishes is a network PDU from a timer. The cursor only came back
+        after a command, so a link dropped after such a send handed the next
+        controller numbers already used, which nodes drop as replays. Read
+        once the controller has stopped, so nothing more can go out.
+
+        Not from a controller left on an older IV Index: adopting the new one
+        restarted the cursor, and the old count must not come back over it.
+        """
+        if controller.iv_index != self._iv_index:
+            return
+        if controller.seq > self._seq:
+            self._seq = controller.seq
+            self._persist()
 
     @staticmethod
     async def _disconnect(client) -> None:

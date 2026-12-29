@@ -176,3 +176,30 @@ def test_empty_frame_raises():
     reassembler = Reassembler()
     with pytest.raises(ProxyPDUError):
         reassembler.feed(b"")
+
+
+def test_reassembly_gives_up_on_a_message_that_never_ends():
+    """A peer that keeps sending continuation frames must not grow the buffer.
+
+    Nothing this stack exchanges over a proxy link comes near the limit: a
+    network PDU is 29 octets at most and the largest provisioning PDU 65. The
+    transfer is dropped, and the link goes on with the next message.
+    """
+    reassembler = Reassembler()
+    assert reassembler.feed(bytes([0x40]) + bytes(19)) is None  # first
+    with pytest.raises(ProxyPDUError, match="too long"):
+        for _ in range(1000):
+            reassembler.feed(bytes([0x80]) + bytes(19))  # continuation
+    assert reassembler.feed(bytes([0x00]) + b"\x01\x02") == (
+        MSG_TYPE_NETWORK_PDU,
+        b"\x01\x02",
+    )
+
+
+def test_the_longest_provisioning_pdu_still_reassembles():
+    payload = bytes(range(65))
+    reassembler = Reassembler()
+    result = None
+    for frame in segment(MSG_TYPE_PROVISIONING_PDU, payload, MTU):
+        result = reassembler.feed(frame)
+    assert result == (MSG_TYPE_PROVISIONING_PDU, payload)
