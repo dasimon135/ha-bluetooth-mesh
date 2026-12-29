@@ -6,8 +6,29 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Networks made with Nordic's nRF Mesh app can be imported.** For a standard
+  Bluetooth Mesh light whose own app exports nothing, nRF Mesh can add the
+  light and export the network, and this integration reads that file. The
+  README has the steps. The format was taken from the source code of the
+  Android and iOS apps: no file written by the app, and no lamp added with it,
+  has been tried yet. Häfele lamps still have to be added with the Häfele app.
+
+### Changed
+
+- A lamp the export names only in the standard `name` field takes that name
+  instead of `Mesh 0003`. Entity ids do not change, and lamps named by a
+  ThingOS app keep their name.
+- The phone that created the network is no longer treated as one of its nodes
+  when the export lists it as the provisioner.
+- The test and validation workflows run with a read-only token.
+
 ### Fixed
 
+- Home Assistant no longer picks, as its own address, one that belongs to that
+  phone or to a node it could not read. The lamps would have ignored it
+  without any error.
 - **A command sent just after a reconnection is no longer at risk of being
   ignored as a repeat.** A held link sends on its own when it acknowledges a
   long message a lamp publishes, and each of those sends uses a sequence
@@ -24,10 +45,6 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   longer decides where its sequence file is written.** That file now gets a
   name derived from the value. Every ordinary `meshUUID` keeps the file it
   already has.
-
-### Changed
-
-- The test and validation workflows run with a read-only token.
 
 ## [0.13.1] — 2026-12-27
 

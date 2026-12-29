@@ -220,9 +220,11 @@ Home Assistant:
 1. **Install *Bluetooth Mesh*** from that page, and restart Home Assistant if it
    asks for it. If the button does not reach your instance, open **Settings →
    Marketplace** and search for *Bluetooth Mesh* instead.
-2. **Export your network** from the vendor app as a `.connect` file.
+2. **Export your network** from the vendor app as a `.connect` file. If your
+   lights are standard Bluetooth Mesh and their app exports nothing, see
+   [Lights whose app has no export](#lights-whose-app-has-no-export).
 3. **Add the integration** (Settings → Devices & Services → Add Integration →
-   *Bluetooth Mesh*) and paste the contents of the `.connect` file when
+   *Bluetooth Mesh*) and paste the contents of the exported file when
    prompted. Keep this file private — it contains your mesh network keys and
    should never be committed to a repository.
 4. *(Optional)* **Configure** the keep-alive timeout if you want to keep using
@@ -232,6 +234,34 @@ A Bluetooth transport is required: an ESPHome Bluetooth proxy on your network,
 or a local Bluetooth adapter usable by Home Assistant. At least one mesh lamp
 must be powered and in range of that proxy for Home Assistant to reach the
 network.
+
+### Lights whose app has no export
+
+This integration does not add new lights to a mesh itself. For a **standard**
+Bluetooth Mesh light, Nordic's free nRF Mesh app (Android and iOS) can do it
+and export the result:
+
+1. Factory reset the light. This removes it from its current app.
+2. In nRF Mesh, add the light, then add an application key to it.
+3. Bind that key to each of these the light has: *Generic OnOff Server*,
+   *Light Lightness Server*, *Light CTL Server* and *Light CTL Temperature
+   Server* (often on the second element). A model with no key bound ignores
+   every command, without an error.
+4. Check that the light responds from nRF Mesh.
+5. Export the whole network, **device keys included**, and paste the JSON into
+   Home Assistant as in the steps above. Keep that file private too.
+6. Close nRF Mesh: a light accepts one connection at a time.
+
+After adding another light, export again and use **Reconfigure**.
+
+**Not for Häfele Connect Mesh.** Added by anything but its own app, the Häfele
+lamp tested here joined the network but offered no lighting control at all.
+Other brands may need a similar step from their own app.
+
+**Not tested on a real light yet.** The import follows the source code of the
+nRF Mesh apps, and nobody has reported using it. If you try it, please
+[open an issue](https://github.com/dasimon135/ha-bluetooth-mesh/issues) to say
+how it went, without the exported file, which contains your keys.
 
 ## Troubleshooting
 

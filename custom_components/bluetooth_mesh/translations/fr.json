@@ -6,25 +6,25 @@
         "title": "Importer un réseau Bluetooth Mesh",
         "description": "Importez un réseau Bluetooth SIG Mesh pour exposer ses lampes dans Home Assistant.",
         "data": {
-          "connect_json": "Export du réseau (.connect)"
+          "connect_json": "Export du réseau (.connect ou .json)"
         },
         "data_description": {
-          "connect_json": "Ouvrez le fichier d'export .connect de votre application ThingOS / Häfele Connect Mesh dans un éditeur de texte et collez ici l'intégralité de son contenu. Il contient les clés du réseau et la liste des nœuds."
+          "connect_json": "Ouvrez le fichier exporté par votre application (.connect pour Häfele Connect Mesh ou une autre application ThingOS, .json pour nRF Mesh) dans un éditeur de texte et collez ici l'intégralité de son contenu. Il contient les clés du réseau et la liste des nœuds."
         }
       },
       "reconfigure": {
         "title": "Réimporter le réseau Bluetooth Mesh",
-        "description": "Collez un fichier .connect fraîchement exporté pour mettre à jour ce réseau — après l'ajout d'un nœud, ou un renouvellement de clé. Il doit s'agir du même réseau.",
+        "description": "Collez un fichier fraîchement exporté pour mettre à jour ce réseau — après l'ajout d'un nœud, ou un renouvellement de clé. Il doit s'agir du même réseau.",
         "data": {
-          "connect_json": "Export du réseau (.connect)"
+          "connect_json": "Export du réseau (.connect ou .json)"
         },
         "data_description": {
-          "connect_json": "Ouvrez votre fichier d'export .connect ThingOS / Häfele Connect Mesh dans un éditeur de texte et collez ici l'intégralité de son contenu. Il contient les clés du réseau et la liste des nœuds."
+          "connect_json": "Ouvrez le fichier exporté par votre application (.connect pour Häfele Connect Mesh ou une autre application ThingOS, .json pour nRF Mesh) dans un éditeur de texte et collez ici l'intégralité de son contenu. Il contient les clés du réseau et la liste des nœuds."
         }
       }
     },
     "error": {
-      "invalid_connect": "Le texte collé n'est pas un export réseau .connect valide : {error}. Collez le contenu complet du fichier exporté.",
+      "invalid_connect": "Le texte collé n'est pas un export réseau valide : {error}. Collez le contenu complet du fichier exporté.",
       "invalid_json": "Le texte collé n'est pas du JSON valide : {error}. Collez le contenu complet du fichier exporté, une copie partielle ou coupée en lignes ne peut pas être lue."
     },
     "abort": {
@@ -47,7 +47,7 @@
         "data_description": {
           "inverted_ctl": "Cochez une lampe qui rend du blanc chaud quand Home Assistant affiche du froid, et du froid quand il affiche du chaud. Sa température demandée est alors inversée avant l'envoi, à partir de la commande suivante : cocher la case ne recolore pas une lampe déjà allumée. Laissez les autres décochées : inverser une lampe déjà correcte intervertit le chaud et le froid de bout en bout. Le réglage est par lampe car le défaut varie selon le modèle et le micrologiciel d'un même fabricant.",
           "keepalive_seconds": "Durée de maintien de la connexion proxy après la dernière commande. 0 = toujours connecté (le plus réactif ; l'application Häfele ne peut pas utiliser la lampe). Une valeur positive rend la lampe à l'application après ce délai d'inactivité, au prix de quelques secondes de reconnexion à la commande suivante. Dans ce mode, Home Assistant ne sonde pas la lampe en arrière-plan, pour laisser le créneau libre : une lampe coupée au mur ou débranchée reste affichée comme disponible jusqu'à ce que la commande suivante échoue.",
-          "src_addr": "L'adresse depuis laquelle Home Assistant émet. 0 la déduit automatiquement, ce qui convient presque toujours. Ne la fixez que si les commandes sont ignorées sans erreur : un export ne liste aucun provisionneur, donc si l'application du fabricant a pris la même adresse, chaque message est rejeté comme un rejeu sans que rien ne le signale.",
+          "src_addr": "L'adresse depuis laquelle Home Assistant émet. 0 la déduit automatiquement, ce qui convient presque toujours. Ne la fixez que si les commandes sont ignorées sans erreur : beaucoup d'exports ne listent pas le téléphone, donc si l'application du fabricant a pris la même adresse, chaque message est rejeté comme un rejeu sans que rien ne le signale.",
           "all_proxies": "Maintenir une liaison avec chaque nœud qui propose une connexion proxy, et non un seul, et envoyer chaque commande par toutes. À activer quand certaines lampes ne répondent jamais alors que d'autres oui : les nœuds ne s'entendent pas entre eux, et une seule liaison n'atteint qu'une partie du réseau. Chaque liaison occupe l'unique emplacement proxy d'un nœud : une fois activé, l'application Häfele ne peut plus se connecter à aucun nœud tant que l'intégration est chargée. Chaque liaison occupe aussi un emplacement de connexion sur le proxy Bluetooth ESPHome qui la porte (trois par défaut, réglable avec bluetooth_proxy: connection_slots) ; les autres appareils Bluetooth qui passent par ce proxy en ont donc moins. Au plus 4 liaisons sont maintenues : le premier nœud plus les 3 autres les mieux reçus."
         }
       }
@@ -69,7 +69,7 @@
   },
   "exceptions": {
     "corrupt_connect_export": {
-      "message": "L'export .connect enregistré n'a pas pu être lu ({error}). Reconfigurez l'entrée avec un nouvel export."
+      "message": "L'export réseau enregistré n'a pas pu être lu ({error}). Reconfigurez l'entrée avec un nouvel export."
     }
   },
   "entity": {
