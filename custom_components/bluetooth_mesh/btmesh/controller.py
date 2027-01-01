@@ -22,6 +22,7 @@ from .access import (
     OP_LIGHT_CTL_STATUS,
     OP_LIGHT_CTL_TEMPERATURE_RANGE_STATUS,
     OP_LIGHT_CTL_TEMPERATURE_STATUS,
+    OP_LIGHT_LIGHTNESS_RANGE_STATUS,
     OP_LIGHT_LIGHTNESS_STATUS,
     AccessError,
     CompositionData,
@@ -37,6 +38,7 @@ from .access import (
     light_ctl_temperature_range_get,
     light_ctl_temperature_set,
     light_lightness_get,
+    light_lightness_range_get,
     light_lightness_set,
     parse_composition_data_status,
     parse_config_relay_status,
@@ -44,6 +46,7 @@ from .access import (
     parse_light_ctl_status,
     parse_light_ctl_temperature_range_status,
     parse_light_ctl_temperature_status,
+    parse_light_lightness_range_status,
     parse_light_lightness_status,
 )
 from .beacon import BeaconError, SecureNetworkBeacon, parse_secure_network_beacon
@@ -478,6 +481,30 @@ class MeshController:
         if status is None:
             return None
         return _settled(status.present_lightness, status.target_lightness)
+
+    async def get_lightness_range(
+        self, unicast: int, *, timeout: float = 5.0
+    ) -> tuple[int, int] | None:
+        """Read the lamp's own lightness limits, or None if it has none to give.
+
+        A failure status, or limits that cannot be a range, read as silence for
+        the reason given in :meth:`get_ctl_temperature_range`.
+        """
+        try:
+            resp = await self._node.request(
+                unicast, light_lightness_range_get(),
+                OP_LIGHT_LIGHTNESS_RANGE_STATUS, timeout=timeout,
+            )
+        except TimeoutError:
+            logger.debug("get_lightness_range(%#06x) timed out", unicast)
+            return None
+        status = _parsed(parse_light_lightness_range_status, resp, unicast)
+        if status is None:
+            return None
+        if status.status_code != 0x00 or not 0 < status.range_min <= status.range_max:
+            logger.debug("get_lightness_range(%#06x): unusable %s", unicast, status)
+            return None
+        return status.range_min, status.range_max
 
     async def set_lightness(
         self, unicast: int, level_0_1: float, *, timeout: float = 5.0,

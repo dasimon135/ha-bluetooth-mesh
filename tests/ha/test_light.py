@@ -56,6 +56,7 @@ class FakeCoordinator:
         lightness: int | None = 0x8000,
         ctl_temperature: int | None = 4000,
         ctl_range: tuple[int, int] | None = None,
+        lightness_range: tuple[int, int] | None = None,
     ) -> None:
         self.network = network
         self.available = available
@@ -69,11 +70,17 @@ class FakeCoordinator:
         # (None = it stayed silent / has none to give).
         self.ctl_temperature = ctl_temperature
         self.ctl_range = ctl_range
+        self.lightness_range = lightness_range
         # Whether the lamp answers a Set at all (False = every Set times out).
         self.acknowledge = True
         # Whether a group Set can leave (False = no link to send it on).
         self.group_link = True
         self.listeners: list = []
+
+    @property
+    def sets(self) -> list[tuple]:
+        """The commands sent, without what was read from the lamps first."""
+        return [call for call in self.calls if not call[0].startswith("get_")]
 
     def async_add_listener(self, callback_):
         """Mirror the real coordinator: notified on availability changes."""
@@ -100,6 +107,10 @@ class FakeCoordinator:
         self.calls.append(("get_lightness", unicast))
         # Pretend the lamp reports half brightness (0x8000 → ~128/255).
         return self.lightness
+
+    async def async_get_lightness_range(self, unicast: int) -> tuple[int, int] | None:
+        self.calls.append(("get_lightness_range", unicast))
+        return self.lightness_range
 
     async def async_get_onoff(self, unicast: int) -> bool | None:
         self.calls.append(("get_onoff", unicast))
@@ -1286,7 +1297,7 @@ async def test_group_turn_on_sends_one_unacknowledged_set_to_the_group_address(
 
     await group_light.async_turn_on(brightness=128)
 
-    assert coordinator.calls == [
+    assert coordinator.sets == [
         ("set_group_lightness", GROUP_ADDR, pytest.approx(128 / 255, abs=1e-6))
     ]
     assert group_light.is_on is True
@@ -1309,7 +1320,7 @@ async def test_group_turn_on_updates_every_member_optimistically(hass) -> None:
         assert member.is_on is True
         assert member.brightness == 255
     # Only the ONE group Set went out — no per-member unicast Set.
-    assert coordinator.calls == [
+    assert coordinator.sets == [
         ("set_group_lightness", GROUP_ADDR, pytest.approx(1.0, abs=1e-6))
     ]
 
@@ -1642,7 +1653,7 @@ async def test_a_mixed_group_switches_its_relays_on_before_dimming(hass) -> None
 
     await group.async_turn_on(brightness=128)
 
-    assert coordinator.calls == [
+    assert coordinator.sets == [
         ("set_group_onoff", GROUP_ADDR, True),
         ("set_group_lightness", GROUP_ADDR, pytest.approx(128 / 255, abs=1e-6)),
     ]
@@ -1657,7 +1668,7 @@ async def test_a_group_of_dimmers_still_takes_a_single_set(hass) -> None:
 
     await group.async_turn_on(brightness=128)
 
-    assert [call[0] for call in coordinator.calls] == ["set_group_lightness"]
+    assert [call[0] for call in coordinator.sets] == ["set_group_lightness"]
 
 
 async def test_a_mixed_group_whose_dimming_did_not_leave_stays_lit(hass) -> None:
@@ -1683,6 +1694,138 @@ async def test_a_mixed_group_whose_dimming_did_not_leave_stays_lit(hass) -> None
 
     assert all(m.is_on is True for m in members)
     assert dimmer.brightness == 40
+
+
+# Some lamps do not count lightness to 65535. LEDVANCE filament lamps stop at
+# 50, and say so when asked for their range.
+
+
+async def test_brightness_is_scaled_to_the_range_the_lamp_reports(hass) -> None:
+    """Sent and read back on the lamp's scale, so the slider stays put."""
+    light, coordinator = _light()
+    coordinator.lightness_range = (1, 50)
+    coordinator.lightness = 25
+
+    await light.async_refresh_state()
+    assert light.brightness == 128
+
+    for brightness, lightness in ((255, 50), (128, 25), (13, 3), (1, 1)):
+        coordinator.calls.clear()
+        await light.async_turn_on(brightness=brightness)
+        [(_, _, level)] = coordinator.calls
+        assert round(level * 0xFFFF) == lightness
+        assert light.brightness == round(lightness / 50 * 255)
+
+
+async def test_an_off_lamp_is_asked_for_its_lightness_range_once(hass) -> None:
+    """The first command may be the brightness that switches it on."""
+    light, coordinator = _light()
+    coordinator.onoff = False
+    coordinator.lightness_range = (1, 50)
+
+    await light.async_refresh_state()
+    await light.async_refresh_state()
+
+    assert light.lightness_max == 50
+    assert [c[0] for c in coordinator.calls].count("get_lightness_range") == 1
+
+
+async def test_a_lamp_without_a_lightness_range_keeps_the_full_scale(hass) -> None:
+    """Silence is retried, in case it was a lost message, but not forever."""
+    light, coordinator = _light()
+
+    for _ in range(5):
+        await light.async_refresh_state()
+    assert [c[0] for c in coordinator.calls].count("get_lightness_range") == 3
+
+    for brightness in range(256):
+        assert round(light.brightness_to_level(brightness) * 0xFFFF) == brightness * 257
+
+
+async def test_a_lamp_powered_after_startup_is_asked_before_its_first_brightness(
+    hass,
+) -> None:
+    """However often it was commanded while it had no power."""
+    light, coordinator = _light()
+    coordinator.onoff = None
+    coordinator.acknowledge = False
+    await light.async_refresh_state()
+    for _ in range(5):
+        await light.async_turn_on(brightness=128)
+
+    coordinator.onoff = False
+    coordinator.acknowledge = True
+    coordinator.lightness_range = (1, 50)
+    coordinator.calls.clear()
+    await light.async_turn_on(brightness=128)
+
+    [(_, _, level)] = coordinator.sets
+    assert round(level * 0xFFFF) == 25
+    assert light.brightness == 128
+
+
+async def test_light_ctl_set_carries_a_lightness_on_the_lamps_scale(hass) -> None:
+    """A temperature alone carries one too, on a node without its own element."""
+    light, coordinator = _light(_standard_ctl_network(), unicast=0x0040)
+    coordinator.lightness_range = (1, 50)
+
+    await light.async_turn_on(color_temp_kelvin=4000)
+
+    [(name, _, level, _)] = coordinator.sets
+    assert name == "set_ctl"
+    assert round(level * 0xFFFF) == 50
+
+
+async def test_a_powered_lamp_that_gives_no_range_is_not_asked_forever(hass) -> None:
+    light, coordinator = _light()
+
+    for _ in range(5):
+        await light.async_turn_on(brightness=128)
+
+    assert [c[0] for c in coordinator.calls].count("get_lightness_range") == 3
+
+
+async def test_a_group_asks_its_members_before_their_first_brightness(hass) -> None:
+    added, coordinator = await _setup(hass, _two_output_network_with_group())
+    group, _ = _group_and_members(added)
+    coordinator.lightness_range = (1, 50)
+
+    await group.async_turn_on(brightness=128)
+    await group.async_turn_on(brightness=128)
+
+    assert [(c[0], round(c[2] * 0xFFFF)) for c in coordinator.sets] == [
+        ("set_group_lightness", 25)
+    ] * 2
+    assert [c[0] for c in coordinator.calls].count("get_lightness_range") == 2
+
+
+async def test_a_group_sharing_a_short_scale_takes_a_single_set(hass) -> None:
+    added, coordinator = await _setup(hass, _two_output_network_with_group())
+    group, members = _group_and_members(added)
+    for member in members:
+        member.lightness_max = 50
+
+    await group.async_turn_on(brightness=128)
+
+    [(name, address, level)] = coordinator.sets
+    assert (name, address) == ("set_group_lightness", GROUP_ADDR)
+    assert round(level * 0xFFFF) == 25
+
+
+async def test_a_group_of_different_scales_asks_each_member_in_its_own(hass) -> None:
+    """One lightness on the wire would be dim for one lamp and full for the other."""
+    added, coordinator = await _setup(hass, _two_output_network_with_group())
+    group, members = _group_and_members(added)
+    members[0].lightness_max = 50
+
+    await group.async_turn_on(brightness=128, transition=2)
+
+    assert [(c[0], c[1], round(c[2] * 0xFFFF)) for c in coordinator.sets] == [
+        ("set_lightness", 0x0045, 25),
+        ("set_lightness", 0x0046, 128 * 257),
+    ]
+    assert coordinator.transitions == [2, 2]
+    assert group.is_on is True
 
 
 # A group of colour-temperature lamps offers colour temperature too. There is
@@ -1752,7 +1895,7 @@ async def test_a_colour_temperature_group_still_dims_with_one_group_set(
 
     await group.async_turn_on(brightness=128)
 
-    assert coordinator.calls == [
+    assert coordinator.sets == [
         ("set_group_lightness", GROUP_ADDR, pytest.approx(128 / 255, abs=1e-6))
     ]
 
@@ -1774,7 +1917,7 @@ async def test_a_group_temperature_reaches_each_member_mirrored_where_marked(
     await group.async_turn_on(color_temp_kelvin=4000)
 
     # One group OnOff lights them together; no member sends an OnOff of its own.
-    assert [(call[0], call[1], call[-1]) for call in coordinator.calls] == [
+    assert [(call[0], call[1], call[-1]) for call in coordinator.sets] == [
         ("set_group_onoff", GROUP_ADDR, True),
         ("set_ctl", 0x0010, 4000),
         ("set_ctl", 0x0020, 5200),
@@ -1801,8 +1944,8 @@ async def test_a_group_set_that_never_left_sends_no_member_a_temperature(
 
     await group.async_turn_on(**command)
 
-    assert len(coordinator.calls) == 1
-    assert coordinator.calls[0][0] in ("set_group_onoff", "set_group_lightness")
+    assert len(coordinator.sets) == 1
+    assert coordinator.sets[0][0] in ("set_group_onoff", "set_group_lightness")
 
 
 async def test_a_group_offers_only_the_range_every_member_reaches(hass) -> None:
@@ -1845,7 +1988,7 @@ async def test_a_transition_goes_with_every_set_of_a_turn_on() -> None:
 
     await light.async_turn_on(brightness=128, color_temp_kelvin=4000, transition=5.0)
 
-    assert [c[0] for c in coordinator.calls] == ["set_lightness", "set_ctl_temperature"]
+    assert [c[0] for c in coordinator.sets] == ["set_lightness", "set_ctl_temperature"]
     assert coordinator.transitions == [5.0, 5.0]
 
 

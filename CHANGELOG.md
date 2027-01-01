@@ -45,6 +45,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   longer decides where its sequence file is written.** That file now gets a
   name derived from the value. Every ordinary `meshUUID` keeps the file it
   already has.
+- **Brightness on lamps that do not use the full mesh scale.** Each lamp is now
+  asked for its lightness range, and brightness is scaled to it. LEDVANCE
+  filament lamps count from 1 to 50: any brightness lit them fully, then the
+  slider fell back to zero. A lamp that had no power when Home Assistant
+  started is asked before its first brightness. A lamp that gives no range is
+  driven as before.
 
 ## [0.13.1] — 2026-12-27
 
