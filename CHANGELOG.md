@@ -69,13 +69,13 @@ Bluetooth proxy. The stored export still loads, and the lamp confirmed each of
 six brightness values between 10% and 100% exactly. After a power cut and a Home
 Assistant restart, it came back by itself and dimmed correctly.
 
-rtammekivi ran the brightness fix on three LEDVANCE lamps. Each reported a range
-of 1 to 50. After the same power cut and restart, 51% settled on 50%, the
-nearest of their 50 steps.
+rtammekivi ran the brightness fix on three LEDVANCE lamps, controlled together as
+a mesh group. Each reported a range of 1 to 50. After the same power cut and
+restart, 51% settled on 50%, the nearest of their 50 steps.
 
 Not checked on hardware, only by automated tests: an nRF Mesh export, brightness
-on a mesh group since this change, a lamp powered on later while others keep the
-connection up, and the other fixes above.
+on a mesh group whose lamps count on different scales, a lamp powered on later
+while others keep the connection up, and the other fixes above.
 
 ## [0.13.1] — 2026-12-27
 
