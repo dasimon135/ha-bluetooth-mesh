@@ -6,6 +6,13 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.14.0] — 2027-01-02
+
+Dimming now works on lamps that do not use the full mesh scale, such as LEDVANCE
+filament lamps, and a network made with Nordic's nRF Mesh app can be imported.
+Entity ids, options and the network you imported stay as they are. Lamps that
+use the full scale receive the same brightness as before.
+
 ### Added
 
 - **Networks made with Nordic's nRF Mesh app can be imported.** For a standard
@@ -26,9 +33,15 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Home Assistant no longer picks, as its own address, one that belongs to that
-  phone or to a node it could not read. The lamps would have ignored it
-  without any error.
+- **Brightness on lamps that do not use the full mesh scale**
+  ([#71](https://github.com/dasimon135/ha-bluetooth-mesh/pull/71), by
+  rtammekivi). Each lamp is now asked for its lightness range, and brightness
+  is scaled to it. LEDVANCE filament lamps count from 1 to 50: any brightness
+  lit them fully, then the slider fell back to zero. A lamp that had no power
+  when Home Assistant started is asked before its first brightness. A lamp that
+  gives no range is driven as before. Until a lamp has been asked, a brightness
+  sent while it has no power, to it or to a mesh group it belongs to, takes a
+  few seconds longer.
 - **A command sent just after a reconnection is no longer at risk of being
   ignored as a repeat.** A held link sends on its own when it acknowledges a
   long message a lamp publishes, and each of those sends uses a sequence
@@ -38,6 +51,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   link is released.
 - **A group command on a link that has just died fails at once** instead of
   waiting for the command timeout.
+- Home Assistant no longer picks, as its own address, one that belongs to the
+  phone that created the network or to a node it could not read. The lamps
+  would have ignored it without any error.
 - **A proxy that never finishes a message can no longer grow memory without
   limit.** A message that passes 512 octets while being put back together is
   dropped, and the link carries on. Real messages are a few dozen octets.
@@ -45,12 +61,21 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   longer decides where its sequence file is written.** That file now gets a
   name derived from the value. Every ordinary `meshUUID` keeps the file it
   already has.
-- **Brightness on lamps that do not use the full mesh scale.** Each lamp is now
-  asked for its lightness range, and brightness is scaled to it. LEDVANCE
-  filament lamps count from 1 to 50: any brightness lit them fully, then the
-  slider fell back to zero. A lamp that had no power when Home Assistant
-  started is asked before its first brightness. A lamp that gives no range is
-  driven as before.
+
+### Hardware validation
+
+Run on a real Home Assistant with one Häfele Connect Mesh lamp behind an ESPHome
+Bluetooth proxy. The stored export still loads, and the lamp confirmed each of
+six brightness values between 10% and 100% exactly. After a power cut and a Home
+Assistant restart, it came back by itself and dimmed correctly.
+
+rtammekivi ran the brightness fix on three LEDVANCE lamps. Each reported a range
+of 1 to 50. After the same power cut and restart, 51% settled on 50%, the
+nearest of their 50 steps.
+
+Not checked on hardware, only by automated tests: an nRF Mesh export, brightness
+on a mesh group since this change, a lamp powered on later while others keep the
+connection up, and the other fixes above.
 
 ## [0.13.1] — 2026-12-27
 
